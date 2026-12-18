@@ -16,7 +16,10 @@ import type {
   OcrLanguage,
   PageLayoutData,
   PdfAnnotation,
+  PdfEmbeddedImage,
+  PdfFilledRect,
   PdfPageItem,
+  PdfVectorLine,
   SplitRange,
   StructuredPage,
   TextToPdfOptions,
@@ -46,6 +49,15 @@ import type {
   ExcelToPdfOptions,
   ExcelWorkbookData,
 } from '../entities/OfficeTools';
+
+export interface RasterPageAnalysis {
+  width: number;
+  height: number;
+  vectorLines: PdfVectorLine[];
+  filledRects: PdfFilledRect[];
+  embeddedImages: PdfEmbeddedImage[];
+  ocrReadyPngBytes?: Uint8Array;
+}
 
 export interface IPdfEngine {
   getPageCount(bytes: Uint8Array): Promise<number>;
@@ -95,6 +107,7 @@ export interface IPdfEngine {
     onProgress?: (progress0to1: number, message: string) => void,
     signal?: AbortSignal
   ): Promise<Uint8Array>;
+  analyzeRasterPage?(pngBytes: Uint8Array): Promise<RasterPageAnalysis>;
 }
 
 export interface IImageCompressor {

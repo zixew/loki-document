@@ -26,6 +26,7 @@ import type {
   IOcrEngine,
   IPdfEngine,
   IXlsxEngine,
+  RasterPageAnalysis,
 } from '@/domain/ports/Engines';
 import { getExtension, stripExtension } from '../services/FileNameHelper';
 import { parseHtmlToStructuredPage } from '../services/HtmlToStructuredParser';
@@ -557,6 +558,18 @@ export class ConvertDocumentUseCase {
         );
         assertNotAborted(signal);
 
+        let rasterAnalysis: RasterPageAnalysis | null = null;
+        if (this.pdfEngine.analyzeRasterPage) {
+          try {
+            rasterAnalysis = await this.pdfEngine.analyzeRasterPage(pageImage);
+          } catch {
+            rasterAnalysis = null;
+          }
+        }
+        assertNotAborted(signal);
+
+        const ocrInputImage = rasterAnalysis?.ocrReadyPngBytes ?? pageImage;
+
         const ocrProgressCb = (ocrRatio: number) => {
           const innerPercent =
             20 + Math.round(((i + ocrRatio) / totalPages) * 55);
@@ -570,14 +583,14 @@ export class ConvertDocumentUseCase {
         let ocrLayout: PageLayoutData;
         if (this.ocrEngine.recognizeWithLayout) {
           ocrLayout = await this.ocrEngine.recognizeWithLayout(
-            pageImage,
+            ocrInputImage,
             request.ocrLanguage,
             ocrProgressCb,
             signal
           );
         } else {
           const ocrText = await this.ocrEngine.recognize(
-            pageImage,
+            ocrInputImage,
             request.ocrLanguage,
             ocrProgressCb,
             signal
@@ -587,7 +600,38 @@ export class ConvertDocumentUseCase {
         assertNotAborted(signal);
 
         if (ocrLayout.items.length > 0) {
-          resolvedPageData = ocrLayout;
+          const hasRasterDims = Boolean(
+            rasterAnalysis && rasterAnalysis.width > 0 && rasterAnalysis.height > 0
+          );
+          const isFallbackDims =
+            ocrLayout.pageWidth <= 0 ||
+            ocrLayout.pageHeight <= 0 ||
+            (hasRasterDims &&
+              ocrLayout.pageWidth === 595 &&
+              ocrLayout.pageHeight === 842 &&
+              ((rasterAnalysis as RasterPageAnalysis).width !== 595 ||
+                (rasterAnalysis as RasterPageAnalysis).height !== 842));
+
+          resolvedPageData = {
+            ...ocrLayout,
+            pageWidth:
+              isFallbackDims && hasRasterDims
+                ? (rasterAnalysis as RasterPageAnalysis).width
+                : ocrLayout.pageWidth,
+            pageHeight:
+              isFallbackDims && hasRasterDims
+                ? (rasterAnalysis as RasterPageAnalysis).height
+                : ocrLayout.pageHeight,
+            ...(rasterAnalysis && rasterAnalysis.vectorLines.length > 0
+              ? { vectorLines: rasterAnalysis.vectorLines }
+              : {}),
+            ...(rasterAnalysis && rasterAnalysis.filledRects.length > 0
+              ? { filledRects: rasterAnalysis.filledRects }
+              : {}),
+            ...(rasterAnalysis && rasterAnalysis.embeddedImages.length > 0
+              ? { embeddedImages: rasterAnalysis.embeddedImages }
+              : {}),
+          };
         } else if (pageData.items.length > 0) {
           resolvedPageData = pageData;
         } else {

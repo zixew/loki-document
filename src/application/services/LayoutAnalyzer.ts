@@ -553,7 +553,10 @@ function formatCellItems(cellItems: PositionedTextItem[]): string {
     let prevFont = medianFont;
 
     for (const it of rowItems) {
-      const text = it.text.trim();
+      const text = it.text
+        .trim()
+        .replace(/^\|+\s*|\s*\|+$/g, '')
+        .trim();
       if (!text) {
         continue;
       }
@@ -572,8 +575,9 @@ function formatCellItems(cellItems: PositionedTextItem[]): string {
       prevRight = Math.max(prevRight, it.x + itemW);
       prevFont = it.fontSize || prevFont;
     }
-    if (lineText) {
-      lines.push(lineText);
+    const cleanedLine = lineText.replace(/^\|+\s*|\s*\|+$/g, '').trim();
+    if (cleanedLine) {
+      lines.push(cleanedLine);
     }
   }
 

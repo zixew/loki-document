@@ -27,7 +27,12 @@ import {
   ConversionFailedError,
   InvalidFileError,
 } from '@/domain/errors/DomainError';
-import type { IImageCompressor, IPdfEngine } from '@/domain/ports/Engines';
+import type {
+  IImageCompressor,
+  IPdfEngine,
+  RasterPageAnalysis,
+} from '@/domain/ports/Engines';
+import { analyzeRasterPngInBrowser } from './CanvasTableDetector';
 import { ensurePdfJsWorker } from './PdfJsSetup';
 import {
   extractPageVectorsAndImages,
@@ -1669,5 +1674,9 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
+  }
+
+  public async analyzeRasterPage(pngBytes: Uint8Array): Promise<RasterPageAnalysis> {
+    return analyzeRasterPngInBrowser(pngBytes);
   }
 }
