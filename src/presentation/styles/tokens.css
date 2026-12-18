@@ -1,0 +1,112 @@
+/* Hallmark: v2.0.0 | theme: editorial-print-studio (custom) | genre: editorial | scope: app | dials: E2/R2/M3 | signature: interactive 3D paper-stack stage and stepped OCR conversion pipeline */
+/* critique: warm paper and ink workbench avoids generic dark-tech SaaS defaults while grounding 3D paper physics in print craft */
+
+:root {
+  --bg-canvas: #F6F2EA;
+  --bg-surface: #FDFBF7;
+  --bg-elevated: #EFE9DC;
+  --ink-primary: #1A1816;
+  --ink-secondary: #544E46;
+  --border-hairline: #D6CEC0;
+  --border-strong: #9B9183;
+  --accent-vermilion: #B83B24;
+  --accent-vermilion-hover: #9E301C;
+  --accent-ink: #FFFFFF;
+  --status-sage: #2F5D46;
+  --status-sage-bg: #E7F0EB;
+  --status-error: #A62B20;
+  --status-error-bg: #F9E8E6;
+
+  --accent-soft-bg: rgba(184, 59, 36, 0.1);
+  --accent-scan-beam: rgba(184, 59, 36, 0.24);
+  --paper-sheet-front: #FFFEFA;
+  --paper-sheet-mid: #F7F2E8;
+  --paper-sheet-back: #ECE4D4;
+  --paper-rule: #E4DDD0;
+  --highlight-amber: rgba(235, 194, 62, 0.42);
+  --highlight-amber-border: rgba(176, 134, 16, 0.65);
+  --highlight-mint: rgba(114, 209, 158, 0.44);
+  --highlight-mint-border: rgba(47, 132, 88, 0.65);
+  --highlight-sky: rgba(122, 189, 240, 0.44);
+  --highlight-sky-border: rgba(46, 114, 172, 0.65);
+  --highlight-rose: rgba(237, 143, 158, 0.44);
+  --highlight-rose-border: rgba(182, 66, 86, 0.65);
+  --annot-ink: #1A1816;
+  --annot-vermilion: #B83B24;
+  --annot-navy: #1D314F;
+  --annot-forest: #2F5D46;
+  --signature-ink: #1D314F;
+  --scrim-overlay: rgba(26, 24, 22, 0.42);
+
+  --shadow-sheet: 0 10px 24px -10px rgba(26, 24, 22, 0.16), 0 2px 6px -1px rgba(26, 24, 22, 0.08);
+  --shadow-stack: 0 22px 44px -18px rgba(26, 24, 22, 0.24), 0 6px 14px -6px rgba(26, 24, 22, 0.12);
+  --shadow-popover: 0 14px 32px -12px rgba(26, 24, 22, 0.22);
+
+  --font-display: 'Newsreader', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --ease-press: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-linear: linear;
+  --dur-fast: 140ms;
+  --dur-medium: 260ms;
+  --dur-slow: 480ms;
+  --dur-scan: 1800ms;
+  --dur-loader: 1500ms;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #141312;
+  --bg-surface: #1D1B19;
+  --bg-elevated: #272421;
+  --ink-primary: #F2EDE4;
+  --ink-secondary: #B5ACA0;
+  --border-hairline: #38332E;
+  --border-strong: #5E564E;
+  --accent-vermilion: #E45D44;
+  --accent-vermilion-hover: #EE725B;
+  --accent-ink: #141312;
+  --status-sage: #68A886;
+  --status-sage-bg: #1E2E26;
+  --status-error: #F07368;
+  --status-error-bg: #311B19;
+
+  --accent-soft-bg: rgba(228, 93, 68, 0.14);
+  --accent-scan-beam: rgba(228, 93, 68, 0.32);
+  --paper-sheet-front: #262320;
+  --paper-sheet-mid: #201E1B;
+  --paper-sheet-back: #191715;
+  --paper-rule: #34302B;
+  --highlight-amber: rgba(235, 194, 62, 0.36);
+  --highlight-amber-border: rgba(235, 194, 62, 0.65);
+  --highlight-mint: rgba(104, 196, 146, 0.36);
+  --highlight-mint-border: rgba(104, 196, 146, 0.68);
+  --highlight-sky: rgba(118, 184, 236, 0.36);
+  --highlight-sky-border: rgba(118, 184, 236, 0.68);
+  --highlight-rose: rgba(236, 134, 150, 0.36);
+  --highlight-rose-border: rgba(236, 134, 150, 0.68);
+  --annot-ink: #1A1816;
+  --annot-vermilion: #C9462E;
+  --annot-navy: #1D314F;
+  --annot-forest: #2F5D46;
+  --signature-ink: #9AC0EE;
+  --scrim-overlay: rgba(0, 0, 0, 0.62);
+
+  --shadow-sheet: 0 12px 28px -10px rgba(0, 0, 0, 0.52), 0 2px 6px -1px rgba(0, 0, 0, 0.34);
+  --shadow-stack: 0 24px 48px -16px rgba(0, 0, 0, 0.68), 0 8px 18px -6px rgba(0, 0, 0, 0.42);
+  --shadow-popover: 0 16px 36px -12px rgba(0, 0, 0, 0.66);
+}

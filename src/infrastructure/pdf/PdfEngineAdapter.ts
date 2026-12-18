@@ -1,0 +1,602 @@
+import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import type {
+  AnnotationColor,
+  DpiOption,
+  HighlightColor,
+  ImageExportFormat,
+  ImageInputItem,
+  ImageToPdfOptions,
+  PageMarginOption,
+  PdfAnnotation,
+  PdfPageItem,
+  SplitRange,
+  TextToPdfOptions,
+} from '@/domain/entities/Document';
+import { ConversionFailedError, InvalidFileError } from '@/domain/errors/DomainError';
+import type { IPdfEngine } from '@/domain/ports/Engines';
+import { ensurePdfJsWorker } from './PdfJsSetup';
+
+const A4_WIDTH = 595.28;
+const A4_HEIGHT = 841.89;
+const LETTER_WIDTH = 612;
+const LETTER_HEIGHT = 792;
+
+const IMAGE_MARGIN_PT: Record<PageMarginOption, number> = {
+  none: 0,
+  small: 24,
+  large: 56,
+};
+
+const TEXT_MARGIN_PT: Record<PageMarginOption, number> = {
+  none: 28,
+  small: 44,
+  large: 72,
+};
+
+const ANNOTATION_RGB: Record<AnnotationColor, ReturnType<typeof rgb>> = {
+  ink: rgb(0.1, 0.09, 0.08),
+  vermilion: rgb(0.72, 0.23, 0.14),
+  navy: rgb(0.11, 0.19, 0.31),
+  forest: rgb(0.18, 0.36, 0.27),
+};
+
+const HIGHLIGHT_RGB: Record<HighlightColor, ReturnType<typeof rgb>> = {
+  amber: rgb(0.93, 0.78, 0.25),
+  mint: rgb(0.45, 0.82, 0.62),
+  sky: rgb(0.48, 0.74, 0.94),
+  rose: rgb(0.93, 0.56, 0.62),
+};
+
+const MIME_BY_IMAGE_FORMAT: Record<ImageExportFormat, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+};
+
+function sanitizeWinAnsi(input: string): string {
+  const normalized = input
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2022/g, '*')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\t/g, '  ');
+
+  let safe = '';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    if ((code >= 32 && code <= 126) || (code >= 160 && code <= 255)) {
+      safe += normalized[i];
+    } else if (code === 10 || code === 13) {
+      safe += ' ';
+    }
+  }
+  return safe;
+}
+
+function wrapTextToLines(
+  text: string,
+  maxWidth: number,
+  measureWidth: (str: string) => number
+): string[] {
+  const clean = sanitizeWinAnsi(text).trim();
+  if (!clean) {
+    return [];
+  }
+
+  const words = clean.split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (measureWidth(candidate) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = '';
+      }
+      if (measureWidth(word) <= maxWidth) {
+        current = word;
+      } else {
+        // Accurately break an overly long word using actual font metrics
+        let piece = '';
+        for (let idx = 0; idx < word.length; idx += 1) {
+          const ch = word[idx];
+          const nextPiece = piece + ch;
+          if (piece && measureWidth(nextPiece) > maxWidth) {
+            lines.push(piece);
+            piece = ch;
+          } else {
+            piece = nextPiece;
+          }
+        }
+        current = piece;
+      }
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+  return lines;
+}
+
+async function convertImageBytesToPng(
+  bytes: Uint8Array,
+  mimeType: string
+): Promise<Uint8Array> {
+  const copy = new Uint8Array(bytes);
+  const blob = new Blob([copy], { type: mimeType || 'image/webp' });
+  const objectUrl = URL.createObjectURL(blob);
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () =>
+        reject(new InvalidFileError('Gagal memuat gambar untuk disematkan ke PDF.'));
+      el.src = objectUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || img.width;
+    canvas.height = img.naturalHeight || img.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new ConversionFailedError('Konteks kanvas 2D tidak tersedia.');
+    }
+    ctx.drawImage(img, 0, 0);
+
+    const pngBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((result) => resolve(result), 'image/png')
+    );
+    if (!pngBlob) {
+      throw new ConversionFailedError('Gagal mengonversi gambar ke format PNG.');
+    }
+    return new Uint8Array(await pngBlob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function isPngBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  );
+}
+
+function isJpgBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+export class PdfEngineAdapter implements IPdfEngine {
+  public async getPageCount(bytes: Uint8Array): Promise<number> {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    return doc.getPageCount();
+  }
+
+  public async extractTextPerPage(bytes: Uint8Array): Promise<string[]> {
+    const pdfjs = ensurePdfJsWorker();
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdfDoc = await loadingTask.promise;
+
+    try {
+      const pagesText: string[] = [];
+      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+        const page = await pdfDoc.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const lineBuffer: string[] = [];
+        let currentLine = '';
+
+        for (const item of textContent.items) {
+          if ('str' in item) {
+            const textItem = item as { str: string; hasEOL?: boolean };
+            currentLine += textItem.str;
+            if (textItem.hasEOL) {
+              lineBuffer.push(currentLine.trim());
+              currentLine = '';
+            } else if (textItem.str && !textItem.str.endsWith(' ')) {
+              currentLine += ' ';
+            }
+          }
+        }
+        if (currentLine.trim()) {
+          lineBuffer.push(currentLine.trim());
+        }
+
+        pagesText.push(lineBuffer.filter(Boolean).join('\n'));
+      }
+      return pagesText;
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
+  public async renderPageToImage(
+    bytes: Uint8Array,
+    pageIndex: number,
+    format: ImageExportFormat,
+    dpi: DpiOption,
+    quality?: number
+  ): Promise<Uint8Array> {
+    const pdfjs = ensurePdfJsWorker();
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdfDoc = await loadingTask.promise;
+
+    try {
+      const page = await pdfDoc.getPage(pageIndex + 1);
+      const scale = dpi / 72;
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new ConversionFailedError('Konteks kanvas 2D tidak tersedia untuk merender PDF.');
+      }
+
+      if (format === 'jpg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      await page.render({
+        canvas,
+        canvasContext: ctx,
+        viewport,
+      }).promise;
+
+      const mime = MIME_BY_IMAGE_FORMAT[format];
+      const exportQuality = format === 'png' ? undefined : (quality ?? 0.82);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((result) => resolve(result), mime, exportQuality)
+      );
+
+      if (!blob) {
+        throw new ConversionFailedError(
+          `Gagal mengekspor halaman ${pageIndex + 1} ke format ${format.toUpperCase()}.`
+        );
+      }
+
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
+  public async renderPageThumbnail(
+    bytes: Uint8Array,
+    pageIndex: number,
+    maxWidth: number
+  ): Promise<string> {
+    const pdfjs = ensurePdfJsWorker();
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdfDoc = await loadingTask.promise;
+
+    try {
+      const page = await pdfDoc.getPage(pageIndex + 1);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.max(0.25, maxWidth / Math.max(baseViewport.width, 1));
+      const viewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new ConversionFailedError('Konteks kanvas tidak tersedia.');
+      }
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({
+        canvas,
+        canvasContext: ctx,
+        viewport,
+      }).promise;
+
+      return canvas.toDataURL('image/png');
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
+  public async imagesToPdf(
+    images: ImageInputItem[],
+    options?: ImageToPdfOptions
+  ): Promise<Uint8Array> {
+    if (images.length === 0) {
+      throw new InvalidFileError('Pilih minimal satu berkas gambar untuk disusun menjadi PDF.');
+    }
+    const pdfDoc = await PDFDocument.create();
+    const pageSize = options?.pageSize ?? 'a4';
+    const orientation = options?.orientation ?? 'portrait';
+    const margin = IMAGE_MARGIN_PT[options?.margin ?? 'small'];
+
+    for (const img of images) {
+      if (!img.bytes || img.bytes.byteLength === 0) {
+        throw new InvalidFileError(`Berkas gambar "${img.name}" kosong dan tidak valid.`);
+      }
+      let embedded;
+      if (isPngBytes(img.bytes)) {
+        embedded = await pdfDoc.embedPng(img.bytes);
+      } else if (isJpgBytes(img.bytes)) {
+        embedded = await pdfDoc.embedJpg(img.bytes);
+      } else {
+        const pngBytes = await convertImageBytesToPng(img.bytes, img.mimeType);
+        embedded = await pdfDoc.embedPng(pngBytes);
+      }
+
+      let pageW: number;
+      let pageH: number;
+      let drawW: number;
+      let drawH: number;
+
+      if (pageSize === 'fit') {
+        drawW = embedded.width;
+        drawH = embedded.height;
+        pageW = drawW + margin * 2;
+        pageH = drawH + margin * 2;
+      } else {
+        const baseW = pageSize === 'letter' ? LETTER_WIDTH : A4_WIDTH;
+        const baseH = pageSize === 'letter' ? LETTER_HEIGHT : A4_HEIGHT;
+        pageW = orientation === 'landscape' ? baseH : baseW;
+        pageH = orientation === 'landscape' ? baseW : baseH;
+
+        const maxW = Math.max(1, pageW - margin * 2);
+        const maxH = Math.max(1, pageH - margin * 2);
+        const ratio = Math.min(maxW / embedded.width, maxH / embedded.height, 1);
+        drawW = embedded.width * ratio;
+        drawH = embedded.height * ratio;
+      }
+
+      const page = pdfDoc.addPage([pageW, pageH]);
+      page.drawImage(embedded, {
+        x: (pageW - drawW) / 2,
+        y: (pageH - drawH) / 2,
+        width: drawW,
+        height: drawH,
+      });
+    }
+
+    return pdfDoc.save();
+  }
+
+  public async textToPdf(
+    title: string,
+    paragraphs: string[],
+    options?: TextToPdfOptions
+  ): Promise<Uint8Array> {
+    const pdfDoc = await PDFDocument.create();
+    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const pageSize = options?.pageSize ?? 'a4';
+    const pageW = pageSize === 'letter' ? LETTER_WIDTH : A4_WIDTH;
+    const pageH = pageSize === 'letter' ? LETTER_HEIGHT : A4_HEIGHT;
+    const marginX = TEXT_MARGIN_PT[options?.margin ?? 'small'];
+    const marginTop = Math.max(48, marginX + 12);
+    const marginBottom = Math.max(48, marginX + 8);
+    const contentWidth = pageW - marginX * 2;
+    const bodyFontSize = options?.fontSize ?? 11;
+    const bodyLineHeight = bodyFontSize * 1.5;
+
+    let page = pdfDoc.addPage([pageW, pageH]);
+    let cursorY = pageH - marginTop;
+
+    const safeTitle = sanitizeWinAnsi(title || 'Dokumen FolioPress');
+    const titleSize = Math.max(16, bodyFontSize + 6);
+    const titleLines = wrapTextToLines(safeTitle, contentWidth, (str) =>
+      boldFont.widthOfTextAtSize(str, titleSize)
+    );
+
+    for (const line of titleLines) {
+      page.drawText(line, {
+        x: marginX,
+        y: cursorY,
+        size: titleSize,
+        font: boldFont,
+        color: rgb(0.1, 0.09, 0.08),
+      });
+      cursorY -= titleSize + 6;
+    }
+
+    page.drawLine({
+      start: { x: marginX, y: cursorY + 6 },
+      end: { x: pageW - marginX, y: cursorY + 6 },
+      thickness: 1,
+      color: rgb(0.72, 0.23, 0.14),
+    });
+    cursorY -= 16;
+
+    for (const para of paragraphs) {
+      if (para === '\f') {
+        page = pdfDoc.addPage([pageW, pageH]);
+        cursorY = pageH - marginTop;
+        continue;
+      }
+      const lines = wrapTextToLines(para, contentWidth, (str) =>
+        regularFont.widthOfTextAtSize(str, bodyFontSize)
+      );
+
+      for (const line of lines) {
+        if (cursorY < marginBottom) {
+          page = pdfDoc.addPage([pageW, pageH]);
+          cursorY = pageH - marginTop;
+        }
+
+        const isHeadingLike =
+          line.length < 72 && line === line.toUpperCase() && /[A-Z]/.test(line);
+
+        page.drawText(line, {
+          x: marginX,
+          y: cursorY,
+          size: isHeadingLike ? bodyFontSize + 1 : bodyFontSize,
+          font: isHeadingLike ? boldFont : regularFont,
+          color: rgb(0.12, 0.11, 0.1),
+        });
+        cursorY -= bodyLineHeight;
+      }
+
+      cursorY -= Math.round(bodyFontSize * 0.72);
+    }
+
+    const totalPages = pdfDoc.getPageCount();
+    const allPages = pdfDoc.getPages();
+    for (let i = 0; i < totalPages; i += 1) {
+      const footerText = `FolioPress  |  Halaman ${i + 1} dari ${totalPages}`;
+      allPages[i].drawText(footerText, {
+        x: marginX,
+        y: 28,
+        size: 9,
+        font: regularFont,
+        color: rgb(0.35, 0.32, 0.29),
+      });
+    }
+
+    return pdfDoc.save();
+  }
+
+  public async applyEditsAndExport(
+    sourceBytes: Uint8Array,
+    pages: PdfPageItem[],
+    annotations: PdfAnnotation[]
+  ): Promise<Uint8Array> {
+    if (pages.length === 0) {
+      throw new InvalidFileError('Dokumen harus memiliki minimal 1 halaman untuk diekspor.');
+    }
+
+    const sourceDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
+    const sourcePageCount = sourceDoc.getPageCount();
+    const outDoc = await PDFDocument.create();
+    const helvetica = await outDoc.embedFont(StandardFonts.Helvetica);
+    const timesItalic = await outDoc.embedFont(StandardFonts.TimesRomanItalic);
+
+    for (const item of pages) {
+      let targetPage;
+      if (item.sourcePageIndex !== null) {
+        if (item.sourcePageIndex < 0 || item.sourcePageIndex >= sourcePageCount) {
+          throw new InvalidFileError(
+            `Indeks halaman sumber (${item.sourcePageIndex + 1}) di luar batas dokumen.`
+          );
+        }
+        const [copied] = await outDoc.copyPages(sourceDoc, [item.sourcePageIndex]);
+        targetPage = outDoc.addPage(copied);
+      } else {
+        targetPage = outDoc.addPage([A4_WIDTH, A4_HEIGHT]);
+      }
+
+      const existingAngle = targetPage.getRotation().angle;
+      const nextAngle = (((existingAngle + item.rotation) % 360) + 360) % 360;
+      targetPage.setRotation(degrees(nextAngle));
+
+      const { width, height } = targetPage.getSize();
+      const pageAnnotations = annotations.filter((ann) => ann.pageId === item.id);
+
+      for (const ann of pageAnnotations) {
+        const clampedX = Math.max(0.02, Math.min(0.95, ann.x));
+        const clampedY = Math.max(0.02, Math.min(0.95, ann.y));
+        const pdfX = clampedX * width;
+        const pdfY = height - clampedY * height;
+
+        if (ann.type === 'highlight') {
+          const rectW = Math.min((ann.width ?? 0.38) * width, width - pdfX - 12);
+          const rectH = (ann.height ?? 0.032) * height;
+          const hlColor = HIGHLIGHT_RGB[ann.highlightColor ?? 'amber'];
+          const hlOpacity = Math.max(0.15, Math.min(0.75, ann.opacity ?? 0.42));
+          targetPage.drawRectangle({
+            x: pdfX,
+            y: Math.max(12, pdfY - rectH),
+            width: Math.max(24, rectW),
+            height: Math.max(12, rectH),
+            color: hlColor,
+            opacity: hlOpacity,
+          });
+        } else if (ann.type === 'text') {
+          const fontSize = ann.fontSize ?? 13;
+          const content = sanitizeWinAnsi(ann.text || 'Catatan Editorial');
+          const textColor = ANNOTATION_RGB[ann.color ?? 'ink'];
+          if (content.trim()) {
+            targetPage.drawText(content, {
+              x: pdfX,
+              y: Math.max(16, pdfY - fontSize),
+              size: fontSize,
+              font: helvetica,
+              color: textColor,
+            });
+          }
+        } else if (ann.type === 'signature') {
+          const sigText = sanitizeWinAnsi(ann.text || 'FolioPress');
+          const sigSize = 22;
+          const drawY = Math.max(24, pdfY - sigSize);
+          const sigColor = ANNOTATION_RGB[ann.color ?? 'navy'];
+          targetPage.drawText(sigText, {
+            x: pdfX,
+            y: drawY,
+            size: sigSize,
+            font: timesItalic,
+            color: sigColor,
+          });
+          const textWidth = timesItalic.widthOfTextAtSize(sigText, sigSize);
+          targetPage.drawLine({
+            start: { x: pdfX, y: drawY - 4 },
+            end: { x: Math.min(width - 16, pdfX + textWidth + 8), y: drawY - 4 },
+            thickness: 1,
+            color: sigColor,
+          });
+        }
+      }
+    }
+
+    return outDoc.save();
+  }
+
+  public async mergePdfs(files: Uint8Array[]): Promise<Uint8Array> {
+    const mergedDoc = await PDFDocument.create();
+
+    for (const fileBytes of files) {
+      const src = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
+      const indices = src.getPageIndices();
+      const copiedPages = await mergedDoc.copyPages(src, indices);
+      for (const page of copiedPages) {
+        mergedDoc.addPage(page);
+      }
+    }
+
+    return mergedDoc.save();
+  }
+
+  public async splitPdf(
+    bytes: Uint8Array,
+    ranges: SplitRange[]
+  ): Promise<Uint8Array[]> {
+    const sourceDoc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const outputs: Uint8Array[] = [];
+
+    for (const range of ranges) {
+      const partDoc = await PDFDocument.create();
+      const pageIndices: number[] = [];
+      for (let p = range.startPage; p <= range.endPage; p += 1) {
+        pageIndices.push(p - 1);
+      }
+      const copied = await partDoc.copyPages(sourceDoc, pageIndices);
+      for (const page of copied) {
+        partDoc.addPage(page);
+      }
+      outputs.push(await partDoc.save());
+    }
+
+    return outputs;
+  }
+}
