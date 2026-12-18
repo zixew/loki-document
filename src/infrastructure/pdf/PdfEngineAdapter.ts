@@ -1333,8 +1333,61 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
     const sourceDoc = await PDFDocument.load(sourceBytes, { ignoreEncryption: true });
     const sourcePageCount = sourceDoc.getPageCount();
     const outDoc = await PDFDocument.create();
-    const helvetica = await outDoc.embedFont(StandardFonts.Helvetica);
-    const timesItalic = await outDoc.embedFont(StandardFonts.TimesRomanItalic);
+
+    const fontMap = {
+      helvetica: {
+        regular: await outDoc.embedFont(StandardFonts.Helvetica),
+        bold: await outDoc.embedFont(StandardFonts.HelveticaBold),
+        italic: await outDoc.embedFont(StandardFonts.HelveticaOblique),
+        boldItalic: await outDoc.embedFont(StandardFonts.HelveticaBoldOblique),
+      },
+      times: {
+        regular: await outDoc.embedFont(StandardFonts.TimesRoman),
+        bold: await outDoc.embedFont(StandardFonts.TimesRomanBold),
+        italic: await outDoc.embedFont(StandardFonts.TimesRomanItalic),
+        boldItalic: await outDoc.embedFont(StandardFonts.TimesRomanBoldItalic),
+      },
+      courier: {
+        regular: await outDoc.embedFont(StandardFonts.Courier),
+        bold: await outDoc.embedFont(StandardFonts.CourierBold),
+        italic: await outDoc.embedFont(StandardFonts.CourierOblique),
+        boldItalic: await outDoc.embedFont(StandardFonts.CourierBoldOblique),
+      },
+    } as const;
+
+    const pickFont = (ann: PdfAnnotation) => {
+      const fam = fontMap[ann.fontFamily ?? 'helvetica'];
+      if (ann.isBold && ann.isItalic) return fam.boldItalic;
+      if (ann.isBold) return fam.bold;
+      if (ann.isItalic) return fam.italic;
+      return fam.regular;
+    };
+
+    const parseHexRgb = (hex?: string) => {
+      if (!hex) return null;
+      const clean = hex.replace(/^#/, '').trim();
+      if (clean.length !== 6) return null;
+      const r = Number.parseInt(clean.slice(0, 2), 16);
+      const g = Number.parseInt(clean.slice(2, 4), 16);
+      const b = Number.parseInt(clean.slice(4, 6), 16);
+      if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+      return rgb(r / 255, g / 255, b / 255);
+    };
+
+    const resolveInkColor = (ann: PdfAnnotation) =>
+      parseHexRgb(ann.colorHex) ?? ANNOTATION_RGB[ann.color ?? 'ink'];
+
+    const decodeDataUrl = (dataUrl: string): { isPng: boolean; bytes: Uint8Array } | null => {
+      const match = /^data:image\/(png|jpeg|jpg);base64,(.+)$/i.exec(dataUrl.trim());
+      if (!match) return null;
+      const isPng = match[1].toLowerCase() === 'png';
+      const binStr = atob(match[2]);
+      const out = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) {
+        out[i] = binStr.charCodeAt(i);
+      }
+      return { isPng, bytes: out };
+    };
 
     for (const item of pages) {
       let targetPage;
@@ -1358,54 +1411,265 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
       const pageAnnotations = annotations.filter((ann) => ann.pageId === item.id);
 
       for (const ann of pageAnnotations) {
-        const clampedX = Math.max(0.02, Math.min(0.95, ann.x));
-        const clampedY = Math.max(0.02, Math.min(0.95, ann.y));
+        const clampedX = Math.max(0, Math.min(0.98, ann.x));
+        const clampedY = Math.max(0, Math.min(0.98, ann.y));
         const pdfX = clampedX * width;
         const pdfY = height - clampedY * height;
+        const opacity = Math.max(0.1, Math.min(1, ann.opacity ?? 1));
 
         if (ann.type === 'highlight') {
-          const rectW = Math.min((ann.width ?? 0.38) * width, width - pdfX - 12);
-          const rectH = (ann.height ?? 0.032) * height;
+          const rectW = Math.min((ann.width ?? 0.32) * width, width - pdfX - 4);
+          const rectH = (ann.height ?? 0.028) * height;
           const hlColor = HIGHLIGHT_RGB[ann.highlightColor ?? 'amber'];
           const hlOpacity = Math.max(0.15, Math.min(0.75, ann.opacity ?? 0.42));
           targetPage.drawRectangle({
             x: pdfX,
-            y: Math.max(12, pdfY - rectH),
-            width: Math.max(24, rectW),
-            height: Math.max(12, rectH),
+            y: Math.max(4, pdfY - rectH),
+            width: Math.max(12, rectW),
+            height: Math.max(8, rectH),
             color: hlColor,
             opacity: hlOpacity,
           });
-        } else if (ann.type === 'text') {
-          const fontSize = ann.fontSize ?? 13;
-          const content = sanitizeWinAnsi(ann.text ?? 'Catatan Editorial').trim();
-          const textColor = ANNOTATION_RGB[ann.color ?? 'ink'];
-          if (content) {
-            targetPage.drawText(content, {
+        } else if (ann.type === 'underline' || ann.type === 'strikethrough') {
+          const rectW = Math.max(12, (ann.width ?? 0.25) * width);
+          const rectH = Math.max(8, (ann.height ?? 0.022) * height);
+          const lineY =
+            ann.type === 'underline'
+              ? Math.max(4, pdfY - rectH)
+              : Math.max(4, pdfY - rectH * 0.48);
+          targetPage.drawLine({
+            start: { x: pdfX, y: lineY },
+            end: { x: Math.min(width - 4, pdfX + rectW), y: lineY },
+            thickness: Math.max(1, ann.strokeWidth ?? 1.5),
+            color: resolveInkColor(ann),
+            opacity,
+          });
+        } else if (ann.type === 'whiteout') {
+          const rectW = Math.max(10, (ann.width ?? 0.22) * width);
+          const rectH = Math.max(8, (ann.height ?? 0.04) * height);
+          const coverColor = parseHexRgb(ann.coverColorHex) ?? rgb(1, 1, 1);
+          targetPage.drawRectangle({
+            x: pdfX,
+            y: Math.max(2, pdfY - rectH),
+            width: Math.min(rectW, width - pdfX),
+            height: rectH,
+            color: coverColor,
+            opacity: 1,
+          });
+        } else if (ann.type === 'text-edit') {
+          const cover = ann.originalRect ?? {
+            x: clampedX,
+            y: clampedY,
+            width: ann.width ?? 0.24,
+            height: ann.height ?? 0.028,
+          };
+          const pad = 2;
+          const coverX = Math.max(0, cover.x * width - pad);
+          const coverW = Math.min(width - coverX, cover.width * width + pad * 2);
+          const coverH = Math.max(10, cover.height * height + pad * 2);
+          const coverY = Math.max(0, height - (cover.y + cover.height) * height - pad);
+          const coverColor = parseHexRgb(ann.coverColorHex) ?? rgb(1, 1, 1);
+
+          targetPage.drawRectangle({
+            x: coverX,
+            y: coverY,
+            width: Math.max(12, coverW),
+            height: coverH,
+            color: coverColor,
+            opacity: 1,
+          });
+
+          const fontSize = Math.max(6, Math.min(72, ann.fontSize ?? 11));
+          const font = pickFont(ann);
+          const textColor = resolveInkColor(ann);
+          const lines = sanitizeWinAnsi(ann.text ?? '').split('\n');
+          lines.forEach((line, lineIdx) => {
+            const cleanLine = line.trimEnd();
+            if (!cleanLine) return;
+            targetPage.drawText(cleanLine, {
               x: pdfX,
-              y: Math.max(16, pdfY - fontSize),
+              y: Math.max(6, pdfY - fontSize * 0.88 - lineIdx * fontSize * 1.25),
               size: fontSize,
-              font: helvetica,
+              font,
               color: textColor,
+              opacity,
+            });
+          });
+        } else if (ann.type === 'text') {
+          const fontSize = Math.max(6, Math.min(72, ann.fontSize ?? 13));
+          const font = pickFont(ann);
+          const textColor = resolveInkColor(ann);
+          const lines = sanitizeWinAnsi(ann.text ?? '').split('\n');
+          lines.forEach((line, lineIdx) => {
+            const cleanLine = line.trimEnd();
+            if (!cleanLine) return;
+            targetPage.drawText(cleanLine, {
+              x: pdfX,
+              y: Math.max(8, pdfY - fontSize - lineIdx * fontSize * 1.25),
+              size: fontSize,
+              font,
+              color: textColor,
+              opacity,
+            });
+          });
+        } else if (ann.type === 'rect') {
+          const rectW = Math.max(8, (ann.width ?? 0.2) * width);
+          const rectH = Math.max(8, (ann.height ?? 0.12) * height);
+          const fillRgb = parseHexRgb(ann.fillColorHex);
+          targetPage.drawRectangle({
+            x: pdfX,
+            y: Math.max(4, pdfY - rectH),
+            width: Math.min(rectW, width - pdfX - 2),
+            height: rectH,
+            borderColor: resolveInkColor(ann),
+            borderWidth: Math.max(0.5, ann.strokeWidth ?? 2),
+            ...(fillRgb ? { color: fillRgb } : {}),
+            opacity,
+          });
+        } else if (ann.type === 'ellipse') {
+          const rectW = Math.max(8, (ann.width ?? 0.18) * width);
+          const rectH = Math.max(8, (ann.height ?? 0.12) * height);
+          const fillRgb = parseHexRgb(ann.fillColorHex);
+          targetPage.drawEllipse({
+            x: pdfX + rectW / 2,
+            y: Math.max(4, pdfY - rectH / 2),
+            xScale: rectW / 2,
+            yScale: rectH / 2,
+            borderColor: resolveInkColor(ann),
+            borderWidth: Math.max(0.5, ann.strokeWidth ?? 2),
+            ...(fillRgb ? { color: fillRgb } : {}),
+            opacity,
+          });
+        } else if (ann.type === 'line' || ann.type === 'arrow') {
+          const endX = Math.max(0, Math.min(0.99, ann.x2 ?? clampedX + 0.2)) * width;
+          const endY = height - Math.max(0, Math.min(0.99, ann.y2 ?? clampedY)) * height;
+          const strokeColor = resolveInkColor(ann);
+          const thickness = Math.max(1, ann.strokeWidth ?? 2);
+          targetPage.drawLine({
+            start: { x: pdfX, y: pdfY },
+            end: { x: endX, y: endY },
+            thickness,
+            color: strokeColor,
+            opacity,
+          });
+          if (ann.type === 'arrow') {
+            const angle = Math.atan2(endY - pdfY, endX - pdfX);
+            const headLen = Math.max(8, thickness * 4.5);
+            const wing1 = {
+              x: endX - headLen * Math.cos(angle - Math.PI / 6),
+              y: endY - headLen * Math.sin(angle - Math.PI / 6),
+            };
+            const wing2 = {
+              x: endX - headLen * Math.cos(angle + Math.PI / 6),
+              y: endY - headLen * Math.sin(angle + Math.PI / 6),
+            };
+            targetPage.drawLine({
+              start: { x: endX, y: endY },
+              end: wing1,
+              thickness,
+              color: strokeColor,
+              opacity,
+            });
+            targetPage.drawLine({
+              start: { x: endX, y: endY },
+              end: wing2,
+              thickness,
+              color: strokeColor,
+              opacity,
+            });
+          }
+        } else if (ann.type === 'draw' && ann.points && ann.points.length >= 2) {
+          const strokeColor = resolveInkColor(ann);
+          const thickness = Math.max(1, ann.strokeWidth ?? 2);
+          for (let i = 1; i < ann.points.length; i += 1) {
+            const p0 = ann.points[i - 1];
+            const p1 = ann.points[i];
+            targetPage.drawLine({
+              start: { x: p0.x * width, y: height - p0.y * height },
+              end: { x: p1.x * width, y: height - p1.y * height },
+              thickness,
+              color: strokeColor,
+              opacity,
+            });
+          }
+        } else if (ann.type === 'note') {
+          const noteW = Math.max(90, (ann.width ?? 0.24) * width);
+          const noteH = Math.max(44, (ann.height ?? 0.09) * height);
+          const boxY = Math.max(8, pdfY - noteH);
+          targetPage.drawRectangle({
+            x: pdfX,
+            y: boxY,
+            width: Math.min(noteW, width - pdfX - 8),
+            height: noteH,
+            color: rgb(1, 0.96, 0.72),
+            borderColor: rgb(0.85, 0.65, 0.12),
+            borderWidth: 1,
+            opacity: 0.95,
+          });
+          const noteText = sanitizeWinAnsi(ann.text ?? 'Catatan').trim();
+          if (noteText) {
+            const noteLines = noteText.split('\n').slice(0, 4);
+            noteLines.forEach((line, idx) => {
+              targetPage.drawText(line.slice(0, 42), {
+                x: pdfX + 6,
+                y: Math.max(boxY + 6, pdfY - 14 - idx * 11),
+                size: 8.5,
+                font: fontMap.helvetica.regular,
+                color: rgb(0.15, 0.12, 0.05),
+              });
+            });
+          }
+        } else if (ann.type === 'image' && ann.imageDataUrl) {
+          const decoded = decodeDataUrl(ann.imageDataUrl);
+          if (decoded) {
+            const embedded = decoded.isPng
+              ? await outDoc.embedPng(decoded.bytes)
+              : await outDoc.embedJpg(decoded.bytes);
+            const imgW = Math.max(24, (ann.width ?? 0.25) * width);
+            const imgH = Math.max(20, (ann.height ?? 0.15) * height);
+            targetPage.drawImage(embedded, {
+              x: pdfX,
+              y: Math.max(4, pdfY - imgH),
+              width: Math.min(imgW, width - pdfX),
+              height: imgH,
+              opacity,
             });
           }
         } else if (ann.type === 'signature') {
+          if (ann.imageDataUrl) {
+            const decoded = decodeDataUrl(ann.imageDataUrl);
+            if (decoded) {
+              const embedded = decoded.isPng
+                ? await outDoc.embedPng(decoded.bytes)
+                : await outDoc.embedJpg(decoded.bytes);
+              const sigW = Math.max(48, (ann.width ?? 0.24) * width);
+              const sigH = Math.max(24, (ann.height ?? 0.09) * height);
+              targetPage.drawImage(embedded, {
+                x: pdfX,
+                y: Math.max(4, pdfY - sigH),
+                width: Math.min(sigW, width - pdfX),
+                height: sigH,
+                opacity,
+              });
+              continue;
+            }
+          }
           const sigText = sanitizeWinAnsi(ann.text ?? 'LokiDocument').trim();
           if (sigText) {
-            const sigSize = 22;
-            const drawY = Math.max(24, pdfY - sigSize);
-            const sigColor = ANNOTATION_RGB[ann.color ?? 'navy'];
+            const sigSize = Math.max(14, Math.min(36, ann.fontSize ?? 22));
+            const drawY = Math.max(20, pdfY - sigSize);
+            const sigColor = resolveInkColor(ann);
             targetPage.drawText(sigText, {
               x: pdfX,
               y: drawY,
               size: sigSize,
-              font: timesItalic,
+              font: fontMap.times.italic,
               color: sigColor,
             });
-            const textWidth = timesItalic.widthOfTextAtSize(sigText, sigSize);
+            const textWidth = fontMap.times.italic.widthOfTextAtSize(sigText, sigSize);
             targetPage.drawLine({
               start: { x: pdfX, y: drawY - 4 },
-              end: { x: Math.min(width - 16, pdfX + textWidth + 8), y: drawY - 4 },
+              end: { x: Math.min(width - 12, pdfX + textWidth + 8), y: drawY - 4 },
               thickness: 1,
               color: sigColor,
             });

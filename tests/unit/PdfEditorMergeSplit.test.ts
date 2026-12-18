@@ -2,7 +2,6 @@ import JSZip from 'jszip';
 import { PDFDocument, degrees } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { screenToPageNormalized } from '@/application/services/CoordinateMapper';
-import { CreateSamplePdfUseCase } from '@/application/use-cases/CreateSamplePdfUseCase';
 import { EditPdfUseCase } from '@/application/use-cases/EditPdfUseCase';
 import { MergePdfUseCase } from '@/application/use-cases/MergePdfUseCase';
 import { SplitPdfUseCase } from '@/application/use-cases/SplitPdfUseCase';
@@ -48,7 +47,6 @@ describe('PDF Editor, Merge, and Split (Real pdf-lib Verification)', () => {
   const editUseCase = new EditPdfUseCase(pdfEngine);
   const mergeUseCase = new MergePdfUseCase(pdfEngine);
   const splitUseCase = new SplitPdfUseCase(pdfEngine, archiveEngine);
-  const sampleUseCase = new CreateSamplePdfUseCase(pdfEngine);
 
   describe('CoordinateMapper (screenToPageNormalized for 0, 90, 180, 270 deg)', () => {
     it('maps clicks accurately across all 4 clockwise rotations', () => {
@@ -242,9 +240,167 @@ describe('PDF Editor, Merge, and Split (Real pdf-lib Verification)', () => {
       expect(parsed.getPageCount()).toBe(6);
     });
 
-    it('merges real CreateSamplePdfUseCase laporan + lampiran', async () => {
-      const laporan = await sampleUseCase.execute('laporan');
-      const lampiran = await sampleUseCase.execute('lampiran');
+    it('exports all Adobe-style annotations (text-edit, underline, strikethrough, draw, rect, ellipse, line, arrow, whiteout, note, image, drawn signature)', async () => {
+      const sourceBytes = await createMultiPagePdf(1);
+      const tinyPngDataUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+      const pages: PdfPageItem[] = [
+        {
+          id: 'p-1',
+          sourcePageIndex: 0,
+          rotation: 0,
+          thumbnailDataUrl: null,
+          label: 'Halaman 1',
+        },
+      ];
+
+      const adobeAnnotations: PdfAnnotation[] = [
+        {
+          id: 'a-edit',
+          pageId: 'p-1',
+          type: 'text-edit',
+          x: 0.08,
+          y: 0.07,
+          width: 0.35,
+          height: 0.03,
+          originalRect: { x: 0.08, y: 0.07, width: 0.3, height: 0.025 },
+          coverColorHex: '#FFFFFF',
+          text: 'Halaman 1 (Direvisi)',
+          fontSize: 14,
+          fontFamily: 'helvetica',
+          isBold: true,
+          color: 'navy',
+        },
+        {
+          id: 'a-ul',
+          pageId: 'p-1',
+          type: 'underline',
+          x: 0.1,
+          y: 0.15,
+          width: 0.3,
+          height: 0.02,
+          color: 'vermilion',
+          strokeWidth: 2,
+        },
+        {
+          id: 'a-st',
+          pageId: 'p-1',
+          type: 'strikethrough',
+          x: 0.1,
+          y: 0.2,
+          width: 0.3,
+          height: 0.02,
+          color: 'ink',
+          strokeWidth: 2,
+        },
+        {
+          id: 'a-draw',
+          pageId: 'p-1',
+          type: 'draw',
+          x: 0.1,
+          y: 0.25,
+          points: [
+            { x: 0.1, y: 0.25 },
+            { x: 0.2, y: 0.28 },
+            { x: 0.3, y: 0.24 },
+          ],
+          color: 'forest',
+          strokeWidth: 2.5,
+        },
+        {
+          id: 'a-rect',
+          pageId: 'p-1',
+          type: 'rect',
+          x: 0.1,
+          y: 0.32,
+          width: 0.2,
+          height: 0.1,
+          color: 'navy',
+          strokeWidth: 2,
+        },
+        {
+          id: 'a-ellipse',
+          pageId: 'p-1',
+          type: 'ellipse',
+          x: 0.35,
+          y: 0.32,
+          width: 0.18,
+          height: 0.1,
+          color: 'vermilion',
+          strokeWidth: 2,
+        },
+        {
+          id: 'a-arrow',
+          pageId: 'p-1',
+          type: 'arrow',
+          x: 0.1,
+          y: 0.48,
+          x2: 0.4,
+          y2: 0.52,
+          color: 'ink',
+          strokeWidth: 2,
+        },
+        {
+          id: 'a-whiteout',
+          pageId: 'p-1',
+          type: 'whiteout',
+          x: 0.5,
+          y: 0.48,
+          width: 0.2,
+          height: 0.04,
+          coverColorHex: '#111111',
+        },
+        {
+          id: 'a-note',
+          pageId: 'p-1',
+          type: 'note',
+          x: 0.1,
+          y: 0.58,
+          width: 0.28,
+          height: 0.09,
+          text: 'Perlu persetujuan manajer',
+        },
+        {
+          id: 'a-img',
+          pageId: 'p-1',
+          type: 'image',
+          x: 0.45,
+          y: 0.58,
+          width: 0.2,
+          height: 0.1,
+          imageDataUrl: tinyPngDataUrl,
+        },
+        {
+          id: 'a-sig-drawn',
+          pageId: 'p-1',
+          type: 'signature',
+          x: 0.1,
+          y: 0.72,
+          width: 0.24,
+          height: 0.09,
+          imageDataUrl: tinyPngDataUrl,
+        },
+      ];
+
+      const artifact = await editUseCase.exportEditedPdf(
+        'kontrak.pdf',
+        sourceBytes,
+        pages,
+        adobeAnnotations
+      );
+      expect(artifact.pageCount).toBe(1);
+      expect(artifact.bytes.byteLength).toBeGreaterThan(sourceBytes.byteLength);
+
+      const parsed = await PDFDocument.load(artifact.bytes);
+      expect(parsed.getPageCount()).toBe(1);
+    });
+
+    it('merges two real multi-page PDF documents accurately', async () => {
+      const laporanBytes = await createMultiPagePdf(3);
+      const lampiranBytes = await createMultiPagePdf(2);
+      const laporan = toDocInput('laporan.pdf', laporanBytes);
+      const lampiran = toDocInput('lampiran.pdf', lampiranBytes);
 
       const p1 = await mergeUseCase.inspectPageCount(laporan.bytes);
       const p2 = await mergeUseCase.inspectPageCount(lampiran.bytes);

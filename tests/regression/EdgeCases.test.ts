@@ -290,6 +290,10 @@ describe('Regression & Edge Cases', () => {
           };
         });
 
+      const samplePdfBytes = await pdfEngine.textToPdf('Dokumen Uji', ['Isi dokumen']);
+      const makePdfFile = (name: string) =>
+        new File([samplePdfBytes], name, { type: 'application/pdf' });
+
       render(
         React.createElement(ConvertWorkspace, {
           format: 'pdf-to-docx',
@@ -297,7 +301,11 @@ describe('Regression & Edge Cases', () => {
         })
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
+      // Sample PDF button must no longer exist
+      expect(screen.queryByRole('button', { name: /Buat PDF Contoh/i })).toBeNull();
+
+      const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, { target: { files: [makePdfFile('uji1.pdf')] } });
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Mulai Konversi/i })).not.toBeDisabled();
       });
@@ -312,7 +320,8 @@ describe('Regression & Edge Cases', () => {
       fireEvent.click(
         screen.getByRole('button', { name: /Kembali ke pengaturan konversi/i })
       );
-      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
+      const fileInput2 = document.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput2, { target: { files: [makePdfFile('uji2.pdf')] } });
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Mulai Konversi/i })).not.toBeDisabled();
       });
@@ -369,17 +378,22 @@ describe('Regression & Edge Cases', () => {
       vi.spyOn(container.editPdfUseCase, 'renderPagePreview').mockResolvedValue(
         'data:image/png;base64,iVBORw0KGgo='
       );
+      vi.spyOn(container.editPdfUseCase, 'extractPageEditableText').mockResolvedValue([]);
 
       render(React.createElement(PdfEditorWorkspace));
-      fireEvent.click(screen.getAllByRole('button', { name: /Buat PDF Contoh/i })[0]);
+      expect(screen.queryByRole('button', { name: /Buat PDF Contoh/i })).toBeNull();
+
+      const fileInput = document.querySelector('input[type="file"][accept*="pdf"]') as HTMLInputElement;
+      const pdfFile = new File([sampleBytes], 'uji.pdf', { type: 'application/pdf' });
+      fireEvent.change(fileInput, { target: { files: [pdfFile] } });
 
       await waitFor(() => {
         expect(screen.getByText(/Halaman \(2\)/i)).toBeTruthy();
       });
 
       // Add a text annotation on page 1
-      fireEvent.click(screen.getByRole('button', { name: /Tambah Teks/i }));
-      const canvasEl = document.querySelector('.pdf-page-canvas') as HTMLDivElement;
+      fireEvent.click(screen.getByRole('button', { name: /Teks Baru/i }));
+      const canvasEl = document.querySelector('.editor-page-canvas') as HTMLDivElement;
       vi.spyOn(canvasEl, 'getBoundingClientRect').mockReturnValue({
         left: 0,
         top: 0,
@@ -391,22 +405,27 @@ describe('Regression & Edge Cases', () => {
         y: 0,
         toJSON: () => ({}),
       });
-      fireEvent.click(canvasEl, { clientX: 100, clientY: 140 });
-      expect(screen.getByText(/2 halaman \| 1 anotasi/i)).toBeTruthy();
+      fireEvent.pointerDown(canvasEl, { clientX: 100, clientY: 140, button: 0 });
+      expect(screen.getByText(/2 halaman \| 1 edit/i)).toBeTruthy();
 
-      // Delete page 1 -> remaining 1 page, 0 annotations, delete button disabled
+      // Delete page 1 -> remaining 1 page, 0 edits, delete button disabled
       fireEvent.click(screen.getByRole('button', { name: 'Hapus halaman 1' }));
-      expect(screen.getByText(/1 halaman \| 0 anotasi/i)).toBeTruthy();
+      expect(screen.getByText(/1 halaman \| 0 edit/i)).toBeTruthy();
       const remainingDeleteBtn = screen.getByRole('button', { name: 'Hapus halaman 1' });
       expect(remainingDeleteBtn).toBeDisabled();
 
       // Clicking Undo must NOT resurrect the annotation from the deleted page
       const undoBtn = screen.getByRole('button', { name: /Urungkan/i });
       fireEvent.click(undoBtn);
-      expect(screen.getByText(/1 halaman \| 0 anotasi/i)).toBeTruthy();
+      expect(screen.getByText(/1 halaman \| 0 edit/i)).toBeTruthy();
     });
 
     it('MergeSplitWorkspace: dedicated merge and split pages generate independent outputs without cross-revoking URLs', async () => {
+      const pdfBytes1 = await pdfEngine.textToPdf('Dokumen 1', ['Isi 1']);
+      const pdfBytes2 = await pdfEngine.textToPdf('Dokumen 2', ['Isi 2', 'Isi 3']);
+      const file1 = new File([pdfBytes1], 'dok1.pdf', { type: 'application/pdf' });
+      const file2 = new File([pdfBytes2], 'dok2.pdf', { type: 'application/pdf' });
+
       const mergeView = render(
         React.createElement(MergeSplitWorkspace, {
           mode: 'merge',
@@ -414,11 +433,13 @@ describe('Regression & Edge Cases', () => {
         })
       );
 
-      // Dedicated merge page has no mode toggle for Pisah Halaman
+      // Dedicated merge page has no mode toggle for Pisah Halaman and no sample PDF button
       expect(screen.queryByRole('button', { name: /Pisah Halaman/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Tambah Contoh PDF/i })).toBeNull();
 
-      // Add sample pair and merge
-      fireEvent.click(screen.getByRole('button', { name: /Tambah Contoh PDF/i }));
+      // Upload 2 real PDFs and merge
+      const mergeInput = mergeView.container.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(mergeInput, { target: { files: [file1, file2] } });
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Gabung PDF/i })).not.toBeDisabled();
       });
@@ -437,7 +458,9 @@ describe('Regression & Edge Cases', () => {
           motionPaused: true,
         })
       );
-      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
+      expect(screen.queryByRole('button', { name: /Buat PDF Contoh/i })).toBeNull();
+      const splitInput = splitView.container.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(splitInput, { target: { files: [file2] } });
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Pisah Halaman/i })).not.toBeDisabled();
       });

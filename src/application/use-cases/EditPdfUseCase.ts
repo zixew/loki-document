@@ -1,6 +1,9 @@
 import type {
   OutputArtifact,
+  PageLayoutData,
   PdfAnnotation,
+  PdfEditableTextItem,
+  PdfFontFamily,
   PdfPageItem,
 } from '@/domain/entities/Document';
 import {
@@ -19,6 +22,7 @@ export interface LoadedPdfEditorDocument {
 
 export class EditPdfUseCase {
   private readonly pdfEngine: IPdfEngine;
+  private readonly layoutCache = new WeakMap<Uint8Array, PageLayoutData[]>();
 
   constructor(pdfEngine: IPdfEngine) {
     this.pdfEngine = pdfEngine;
@@ -72,9 +76,106 @@ export class EditPdfUseCase {
   public async renderPagePreview(
     sourceBytes: Uint8Array,
     sourcePageIndex: number,
-    maxWidth = 760
+    maxWidth = 960
   ): Promise<string> {
     return this.pdfEngine.renderPageThumbnail(sourceBytes, sourcePageIndex, maxWidth);
+  }
+
+  public async extractPageEditableText(
+    sourceBytes: Uint8Array,
+    sourcePageIndex: number
+  ): Promise<PdfEditableTextItem[]> {
+    let layouts = this.layoutCache.get(sourceBytes);
+    if (!layouts) {
+      try {
+        layouts = await this.pdfEngine.extractPositionedTextPerPage(sourceBytes);
+        this.layoutCache.set(sourceBytes, layouts);
+      } catch {
+        return [];
+      }
+    }
+
+    const page = layouts[sourcePageIndex];
+    if (!page || page.items.length === 0) {
+      return [];
+    }
+
+    const pageW = Math.max(1, page.pageWidth || 595);
+    const pageH = Math.max(1, page.pageHeight || 842);
+
+    const sorted = [...page.items]
+      .filter((it) => it.text.trim().length > 0)
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+
+    // Group adjacent spans on the same visual line into Adobe-style editable text frames
+    interface SpanGroup {
+      x: number;
+      right: number;
+      y: number;
+      bottom: number;
+      texts: string[];
+      fontSize: number;
+      fontFamily: PdfFontFamily;
+      isBold: boolean;
+      isItalic: boolean;
+    }
+
+    const groups: SpanGroup[] = [];
+    for (const item of sorted) {
+      const itemH = Math.max(6, item.height || item.fontSize || 11);
+      const itemW = Math.max(4, item.width || item.text.length * (item.fontSize || 11) * 0.5);
+      const itemRight = item.x + itemW;
+      const itemBottom = item.y + itemH;
+      const itemCy = item.y + itemH / 2;
+
+      const last = groups[groups.length - 1];
+      const sameLine =
+        last &&
+        Math.abs(itemCy - (last.y + (last.bottom - last.y) / 2)) <=
+          Math.max(last.fontSize, itemH) * 0.55;
+      const closeX =
+        last &&
+        item.x >= last.right - 4 &&
+        item.x - last.right <= Math.max(18, last.fontSize * 1.9);
+
+      if (last && sameLine && closeX) {
+        const gap = item.x - last.right;
+        const needsSpace =
+          gap > Math.max(1.2, last.fontSize * 0.16) &&
+          !last.texts[last.texts.length - 1].endsWith(' ') &&
+          !item.text.startsWith(' ');
+        last.texts.push(needsSpace ? ` ${item.text}` : item.text);
+        last.right = Math.max(last.right, itemRight);
+        last.y = Math.min(last.y, item.y);
+        last.bottom = Math.max(last.bottom, itemBottom);
+        last.fontSize = Math.max(last.fontSize, item.fontSize || itemH);
+      } else {
+        groups.push({
+          x: item.x,
+          right: itemRight,
+          y: item.y,
+          bottom: itemBottom,
+          texts: [item.text],
+          fontSize: item.fontSize || itemH,
+          fontFamily: 'helvetica',
+          isBold: Boolean(item.isBold),
+          isItalic: Boolean(item.isItalic),
+        });
+      }
+    }
+
+    return groups.map((g, idx) => ({
+      id: `etxt-${sourcePageIndex}-${idx}`,
+      x: Math.max(0, Math.min(0.98, g.x / pageW)),
+      y: Math.max(0, Math.min(0.98, g.y / pageH)),
+      width: Math.max(0.02, Math.min(1 - g.x / pageW, (g.right - g.x) / pageW)),
+      height: Math.max(0.012, Math.min(0.25, (g.bottom - g.y) / pageH)),
+      text: g.texts.join('').trim(),
+      fontSize: Math.max(7, Math.min(48, Math.round(g.fontSize))),
+      fontFamily: g.fontFamily,
+      isBold: g.isBold,
+      isItalic: g.isItalic,
+    }));
   }
 
   public async exportEditedPdf(

@@ -117,31 +117,6 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     }
   };
 
-  const handleAddSamplePair = async () => {
-    setIsLoadingFiles(true);
-    setErrorMessage('');
-    setDataClearedNotice(false);
-    clearMergeOutput();
-
-    try {
-      const doc1 = await container.createSamplePdfUseCase.execute('laporan');
-      const doc2 = await container.createSamplePdfUseCase.execute('lampiran');
-      const p1 = await container.mergePdfUseCase.inspectPageCount(doc1.bytes);
-      const p2 = await container.mergePdfUseCase.inspectPageCount(doc2.bytes);
-      setMergeQueue((prev) => [
-        ...prev,
-        { doc: doc1, pageCount: p1 },
-        { doc: doc2, pageCount: p2 },
-      ]);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t.common.createSampleFailed
-      );
-    } finally {
-      setIsLoadingFiles(false);
-    }
-  };
-
   const handleMoveQueueItem = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= mergeQueue.length) {
@@ -216,26 +191,6 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         err instanceof DomainError
           ? err.message
           : ts.readError
-      );
-    } finally {
-      setIsLoadingFiles(false);
-    }
-  };
-
-  const handleLoadSplitSample = async () => {
-    setIsLoadingFiles(true);
-    setErrorMessage('');
-    setDataClearedNotice(false);
-    clearSplitOutput();
-
-    try {
-      const doc = await container.createSamplePdfUseCase.execute('laporan');
-      const pageCount = await container.mergePdfUseCase.inspectPageCount(doc.bytes);
-      setSplitSource({ doc, pageCount });
-      setSplitRangeInput(pageCount >= 3 ? '1-2, 3' : `1-${pageCount}`);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t.common.createSampleFailed
       );
     } finally {
       setIsLoadingFiles(false);
@@ -640,17 +595,6 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                   }
                 >
                   {mode === 'merge' ? tm.pickButton : ts.pickButton}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() =>
-                    mode === 'merge'
-                      ? void handleAddSamplePair()
-                      : void handleLoadSplitSample()
-                  }
-                >
-                  {mode === 'merge' ? tm.sampleButton : ts.sampleButton}
                 </button>
               </div>
             </div>

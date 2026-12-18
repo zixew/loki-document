@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnnotationColor,
   HighlightColor,
   PdfAnnotation,
   PdfAnnotationType,
+  PdfEditableTextItem,
+  PdfFontFamily,
   PdfPageItem,
 } from '@/domain/entities/Document';
 import { screenToPageNormalized } from '@/application/services/CoordinateMapper';
@@ -23,23 +25,76 @@ interface PdfEditorWorkspaceProps {
   onNavigate?: (path: string) => void;
 }
 
-type EditorTool = 'select' | PdfAnnotationType;
+type EditorTool = 'select' | 'edit-text' | PdfAnnotationType;
 
-const INK_SWATCH_IDS: readonly AnnotationColor[] = [
-  'ink',
-  'vermilion',
-  'navy',
-  'forest',
+const INK_SWATCHES: readonly { id: AnnotationColor; hex: string }[] = [
+  { id: 'ink', hex: '#141417' },
+  { id: 'vermilion', hex: '#C83B2B' },
+  { id: 'navy', hex: '#1E467A' },
+  { id: 'forest', hex: '#1A6B4A' },
 ];
 
-const HIGHLIGHT_SWATCH_IDS: readonly HighlightColor[] = [
-  'amber',
-  'mint',
-  'sky',
-  'rose',
+const HIGHLIGHT_SWATCHES: readonly { id: HighlightColor; css: string }[] = [
+  { id: 'amber', css: 'rgba(255, 224, 92, 0.55)' },
+  { id: 'mint', css: 'rgba(130, 232, 184, 0.55)' },
+  { id: 'sky', css: 'rgba(138, 206, 255, 0.55)' },
+  { id: 'rose', css: 'rgba(255, 168, 196, 0.55)' },
 ];
 
-const DEFAULT_SIGNATURE_PLACEHOLDER = 'LokiDocument';
+const FONT_CSS_MAP: Record<PdfFontFamily, string> = {
+  helvetica: 'system-ui, -apple-system, Helvetica, Arial, sans-serif',
+  times: 'Georgia, "Times New Roman", serif',
+  courier: '"JetBrains Mono", "Courier New", monospace',
+};
+
+const DRAG_CREATE_TOOLS = new Set<EditorTool>([
+  'highlight',
+  'underline',
+  'strikethrough',
+  'rect',
+  'ellipse',
+  'line',
+  'arrow',
+  'whiteout',
+  'draw',
+]);
+
+function resolveInkHex(color?: AnnotationColor, colorHex?: string): string {
+  if (colorHex) return colorHex;
+  const found = INK_SWATCHES.find((s) => s.id === color);
+  return found?.hex ?? '#141417';
+}
+
+function resolveHighlightRgba(hc?: HighlightColor, opacity = 0.42): string {
+  const a = Math.max(0.15, Math.min(0.85, opacity));
+  if (hc === 'mint') return `rgba(130, 232, 184, ${a})`;
+  if (hc === 'sky') return `rgba(138, 206, 255, ${a})`;
+  if (hc === 'rose') return `rgba(255, 168, 196, ${a})`;
+  return `rgba(255, 224, 92, ${a})`;
+}
+
+interface DragCreateState {
+  tool: EditorTool;
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  points: Array<{ x: number; y: number }>;
+}
+
+interface MoveOrResizeState {
+  mode: 'move' | 'resize';
+  annId: string;
+  startX: number;
+  startY: number;
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  origX2: number;
+  origY2: number;
+  snapshot: PdfAnnotation[];
+}
 
 export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   motionPaused = false,
@@ -49,7 +104,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const { t } = useI18n();
   const te = t.editor;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const sigCanvasRef = useRef<HTMLCanvasElement>(null);
+  const sigDrawingRef = useRef(false);
   const isMountedRef = useRef(true);
   const loadRequestIdRef = useRef(0);
   const exportRequestIdRef = useRef(0);
@@ -60,24 +118,41 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [activePreviewUrl, setActivePreviewUrl] = useState<string | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [editableTextItems, setEditableTextItems] = useState<PdfEditableTextItem[]>([]);
 
   const [annotations, setAnnotations] = useState<PdfAnnotation[]>([]);
-  const [annotationHistory, setAnnotationHistory] = useState<PdfAnnotation[][]>([]);
+  const [undoStack, setUndoStack] = useState<PdfAnnotation[][]>([]);
+  const [redoStack, setRedoStack] = useState<PdfAnnotation[][]>([]);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
 
   const [tool, setTool] = useState<EditorTool>('select');
   const [zoom, setZoom] = useState<number>(1);
   const [draftText, setDraftText] = useState<string>(() => te.defaultDraftText);
   const [draftFontSize, setDraftFontSize] = useState<number>(13);
+  const [draftFontFamily, setDraftFontFamily] = useState<PdfFontFamily>('helvetica');
+  const [draftBold, setDraftBold] = useState<boolean>(false);
+  const [draftItalic, setDraftItalic] = useState<boolean>(false);
   const [draftTextColor, setDraftTextColor] = useState<AnnotationColor>('ink');
-  const [draftSignature, setDraftSignature] = useState<string>('Raka Pratama');
-  const [draftSignatureColor, setDraftSignatureColor] = useState<AnnotationColor>('navy');
+  const [draftStrokeWidth, setDraftStrokeWidth] = useState<number>(2);
+  const [draftCoverHex, setDraftCoverHex] = useState<string>('#FFFFFF');
   const [draftHighlightColor, setDraftHighlightColor] = useState<HighlightColor>('amber');
   const [draftHighlightOpacity, setDraftHighlightOpacity] = useState<number>(0.42);
+  const [draftNoteText, setDraftNoteText] = useState<string>('');
+  const [draftImageDataUrl, setDraftImageDataUrl] = useState<string>('');
+  const [draftSignatureTab, setDraftSignatureTab] = useState<'draw' | 'type'>('draw');
+  const [draftSignature, setDraftSignature] = useState<string>('');
+  const [draftSignatureColor, setDraftSignatureColor] = useState<AnnotationColor>('navy');
+  const [drawnSignatureUrl, setDrawnSignatureUrl] = useState<string>('');
+
+  const [dragCreate, setDragCreate] = useState<DragCreateState | null>(null);
+  const moveResizeRef = useRef<MoveOrResizeState | null>(null);
 
   const [isLoadingDoc, setIsLoadingDoc] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [dataClearedNotice, setDataClearedNotice] = useState(false);
+
   const {
     artifact: exportedArtifact,
     url: exportUrl,
@@ -94,8 +169,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setPages([]);
     setSelectedPageId(null);
     setActivePreviewUrl(null);
+    setEditableTextItems([]);
     setAnnotations([]);
-    setAnnotationHistory([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedAnnotationId(null);
+    setEditingAnnotationId(null);
     setIsLoadingDoc(false);
     setIsExporting(false);
     setErrorMessage('');
@@ -111,32 +190,143 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     [pages, selectedPageId]
   );
 
+  const selectedAnnotation = useMemo(
+    () => annotations.find((a) => a.id === selectedAnnotationId) ?? null,
+    [annotations, selectedAnnotationId]
+  );
+
+  const pageAnnotations = useMemo(
+    () =>
+      selectedPage
+        ? annotations.filter((a) => a.pageId === selectedPage.id)
+        : [],
+    [annotations, selectedPage]
+  );
+
+  const commitAnnotations = useCallback((next: PdfAnnotation[]) => {
+    setAnnotations((prev) => {
+      setUndoStack((hist) => [...hist.slice(-39), prev]);
+      setRedoStack([]);
+      return next;
+    });
+    clearExportOutput();
+  }, [clearExportOutput]);
+
+  const updateAnnotationInPlace = useCallback(
+    (id: string, patch: Partial<PdfAnnotation>, pushUndo = false) => {
+      setAnnotations((prev) => {
+        if (pushUndo) {
+          setUndoStack((hist) => [...hist.slice(-39), prev]);
+          setRedoStack([]);
+        }
+        return prev.map((a) => (a.id === id ? { ...a, ...patch } : a));
+      });
+      clearExportOutput();
+    },
+    [clearExportOutput]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((hist) => {
+      if (hist.length === 0) return hist;
+      const previous = hist[hist.length - 1];
+      setAnnotations((current) => {
+        setRedoStack((r) => [...r.slice(-39), current]);
+        return previous;
+      });
+      clearExportOutput();
+      return hist.slice(0, -1);
+    });
+  }, [clearExportOutput]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((hist) => {
+      if (hist.length === 0) return hist;
+      const next = hist[hist.length - 1];
+      setAnnotations((current) => {
+        setUndoStack((u) => [...u.slice(-39), current]);
+        return next;
+      });
+      clearExportOutput();
+      return hist.slice(0, -1);
+    });
+  }, [clearExportOutput]);
+
+  const handleDeleteAnnotation = useCallback(
+    (id: string) => {
+      commitAnnotations(annotations.filter((a) => a.id !== id));
+      if (selectedAnnotationId === id) {
+        setSelectedAnnotationId(null);
+      }
+      if (editingAnnotationId === id) {
+        setEditingAnnotationId(null);
+      }
+    },
+    [annotations, commitAnnotations, editingAnnotationId, selectedAnnotationId]
+  );
+
+  const handleDuplicateAnnotation = useCallback(
+    (id: string) => {
+      const target = annotations.find((a) => a.id === id);
+      if (!target) return;
+      const copy: PdfAnnotation = {
+        ...target,
+        id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        x: Math.min(0.92, target.x + 0.025),
+        y: Math.min(0.92, target.y + 0.025),
+        ...(target.x2 !== undefined ? { x2: Math.min(0.95, target.x2 + 0.025) } : {}),
+        ...(target.y2 !== undefined ? { y2: Math.min(0.95, target.y2 + 0.025) } : {}),
+        ...(target.points
+          ? {
+              points: target.points.map((pt) => ({
+                x: Math.min(0.98, pt.x + 0.025),
+                y: Math.min(0.98, pt.y + 0.025),
+              })),
+            }
+          : {}),
+      };
+      commitAnnotations([...annotations, copy]);
+      setSelectedAnnotationId(copy.id);
+    },
+    [annotations, commitAnnotations]
+  );
+
   useEffect(() => {
     let cancelled = false;
 
-    const loadPreview = async () => {
+    const loadPreviewAndText = async () => {
       if (!sourceBytes || !selectedPage) {
         setActivePreviewUrl(null);
+        setEditableTextItems([]);
         return;
       }
       if (selectedPage.sourcePageIndex === null) {
         setActivePreviewUrl(null);
+        setEditableTextItems([]);
         return;
       }
 
       setIsPreviewLoading(true);
       try {
-        const url = await container.editPdfUseCase.renderPagePreview(
-          sourceBytes,
-          selectedPage.sourcePageIndex,
-          760
-        );
+        const [url, textItems] = await Promise.all([
+          container.editPdfUseCase.renderPagePreview(
+            sourceBytes,
+            selectedPage.sourcePageIndex,
+            960
+          ),
+          container.editPdfUseCase.extractPageEditableText(
+            sourceBytes,
+            selectedPage.sourcePageIndex
+          ),
+        ]);
         if (!cancelled) {
           setActivePreviewUrl(url);
+          setEditableTextItems(textItems);
         }
       } catch {
         if (!cancelled) {
           setActivePreviewUrl(selectedPage.thumbnailDataUrl);
+          setEditableTextItems([]);
         }
       } finally {
         if (!cancelled) {
@@ -145,7 +335,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       }
     };
 
-    void loadPreview();
+    void loadPreviewAndText();
     return () => {
       cancelled = true;
     };
@@ -158,8 +348,57 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     };
   }, []);
 
-  const openPdfBytes = async (name: string, bytes: Uint8Array) => {
-    const requestId = ++loadRequestIdRef.current;
+  // Keyboard shortcuts (Adobe PDF style)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        if (!isTyping) {
+          e.preventDefault();
+          if (e.shiftKey) {
+            handleRedo();
+          } else {
+            handleUndo();
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setSelectedAnnotationId(null);
+        setEditingAnnotationId(null);
+        setTool('select');
+        return;
+      }
+
+      if (isTyping || !sourceBytes) return;
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnotationId) {
+        e.preventDefault();
+        handleDeleteAnnotation(selectedAnnotationId);
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'v') setTool('select');
+      else if (lower === 'e') setTool('edit-text');
+      else if (lower === 't') setTool('text');
+      else if (lower === 'h') setTool('highlight');
+      else if (lower === 'd') setTool('draw');
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleDeleteAnnotation, handleRedo, handleUndo, selectedAnnotationId, sourceBytes]);
+
+  const loadPdfBytes = async (name: string, bytes: Uint8Array) => {
+    const reqId = ++loadRequestIdRef.current;
     setIsLoadingDoc(true);
     setErrorMessage('');
     setDataClearedNotice(false);
@@ -167,212 +406,532 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
     try {
       const loaded = await container.editPdfUseCase.loadDocument(name, bytes);
-      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) {
-        return;
-      }
+      if (!isMountedRef.current || reqId !== loadRequestIdRef.current) return;
       setFileName(loaded.fileName);
       setSourceBytes(loaded.sourceBytes);
       setPages(loaded.pages);
       setSelectedPageId(loaded.pages[0]?.id ?? null);
       setAnnotations([]);
-      setAnnotationHistory([]);
-      setZoom(1);
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedAnnotationId(null);
+      setEditingAnnotationId(null);
       setTool('select');
     } catch (err) {
-      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) {
-        return;
-      }
+      if (!isMountedRef.current || reqId !== loadRequestIdRef.current) return;
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : te.loadFailed
+        err instanceof DomainError ? err.message : te.loadFailed
       );
     } finally {
-      if (isMountedRef.current && loadRequestIdRef.current === requestId) {
+      if (isMountedRef.current && reqId === loadRequestIdRef.current) {
         setIsLoadingDoc(false);
       }
     }
   };
 
-  const handleFileChange = async (file: File) => {
+  const handleOpenPdf = async (file: File) => {
     try {
-      const docInput = await readFileToDocumentInput(file);
-      if (!isMountedRef.current) {
-        return;
-      }
-      await openPdfBytes(docInput.name, docInput.bytes);
+      const input = await readFileToDocumentInput(file);
+      await loadPdfBytes(input.name, input.bytes);
     } catch (err) {
-      if (!isMountedRef.current) {
-        return;
-      }
       setErrorMessage(
         err instanceof Error ? err.message : t.common.readFileFailed
       );
     }
   };
 
-  const handleCreateSample = async () => {
-    setIsLoadingDoc(true);
-    setErrorMessage('');
-    setDataClearedNotice(false);
-    try {
-      const sample = await container.createSamplePdfUseCase.execute('laporan');
-      if (!isMountedRef.current) {
-        return;
+  const handlePickStampImage = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDraftImageDataUrl(reader.result);
       }
-      await openPdfBytes(sample.name, sample.bytes);
-    } catch (err) {
-      if (!isMountedRef.current) {
-        return;
-      }
-      setErrorMessage(
-        err instanceof Error ? err.message : t.common.createSampleFailed
-      );
-      setIsLoadingDoc(false);
-    }
+    };
+    reader.readAsDataURL(file);
   };
 
-  const handleRotatePage = (pageId: string) => {
-    clearExportOutput();
+  // Page Organizer actions
+  const handleRotatePage = (pageId: string, deltaDeg: 90 | -90) => {
     setPages((prev) =>
       prev.map((p) =>
-        p.id === pageId ? { ...p, rotation: (p.rotation + 90) % 360 } : p
+        p.id === pageId ? { ...p, rotation: (((p.rotation + deltaDeg) % 360) + 360) % 360 } : p
       )
     );
+    clearExportOutput();
   };
 
   const handleMovePage = (index: number, delta: -1 | 1) => {
-    const targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= pages.length) {
-      return;
-    }
-    clearExportOutput();
+    const target = index + delta;
+    if (target < 0 || target >= pages.length) return;
     setPages((prev) => {
       const next = [...prev];
       const [moved] = next.splice(index, 1);
-      next.splice(targetIndex, 0, moved);
+      next.splice(target, 0, moved);
       return next;
     });
+    clearExportOutput();
+  };
+
+  const handleDuplicatePage = (index: number) => {
+    const src = pages[index];
+    if (!src) return;
+    const copyId = `page-copy-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const copy: PdfPageItem = {
+      ...src,
+      id: copyId,
+      label: `${src.label} (2)`,
+    };
+    setPages((prev) => {
+      const next = [...prev];
+      next.splice(index + 1, 0, copy);
+      return next;
+    });
+    setSelectedPageId(copyId);
+    clearExportOutput();
   };
 
   const handleDeletePage = (pageId: string) => {
-    if (pages.length <= 1) {
-      return;
-    }
-    clearExportOutput();
-    const filtered = pages.filter((p) => p.id !== pageId);
-    setPages(filtered);
-    if (selectedPageId === pageId) {
-      setSelectedPageId(filtered[0]?.id ?? null);
-    }
+    if (pages.length <= 1) return;
+    setPages((prev) => {
+      const next = prev.filter((p) => p.id !== pageId);
+      if (selectedPageId === pageId) {
+        setSelectedPageId(next[0]?.id ?? null);
+      }
+      return next;
+    });
     setAnnotations((prev) => prev.filter((a) => a.pageId !== pageId));
-    setAnnotationHistory((prev) =>
-      prev.map((snapshot) => snapshot.filter((a) => a.pageId !== pageId))
+    setUndoStack((hist) =>
+      hist.map((snapshot) => snapshot.filter((a) => a.pageId !== pageId))
     );
+    setRedoStack((hist) =>
+      hist.map((snapshot) => snapshot.filter((a) => a.pageId !== pageId))
+    );
+    clearExportOutput();
   };
 
   const handleAddBlankPage = () => {
-    clearExportOutput();
+    const blankId = `page-blank-${Date.now()}`;
     const newPage: PdfPageItem = {
-      id: `page-blank-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: blankId,
       sourcePageIndex: null,
       rotation: 0,
       thumbnailDataUrl: null,
       label: te.blankPageLabel,
     };
     setPages((prev) => [...prev, newPage]);
-    setSelectedPageId(newPage.id);
-  };
-
-  const handleCanvasClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (tool === 'select' || !selectedPage) {
-      return;
-    }
-    const target = event.target as HTMLElement;
-    if (target.closest('.annotation-item')) {
-      return;
-    }
-
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0 || rect.height === 0) {
-      return;
-    }
-
-    const screenX = (event.clientX - rect.left) / rect.width;
-    const screenY = (event.clientY - rect.top) / rect.height;
-    const { x: normX, y: normY } = screenToPageNormalized(
-      screenX,
-      screenY,
-      selectedPage.rotation
-    );
-
-    const newAnn: PdfAnnotation = {
-      id: `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      pageId: selectedPage.id,
-      type: tool,
-      x: normX,
-      y: normY,
-      width: tool === 'highlight' ? 0.38 : undefined,
-      height: tool === 'highlight' ? 0.032 : undefined,
-      text:
-        tool === 'text'
-          ? draftText.trim() || te.defaultDraftText
-          : tool === 'signature'
-          ? draftSignature.trim() || DEFAULT_SIGNATURE_PLACEHOLDER
-          : undefined,
-      fontSize: tool === 'text' ? draftFontSize : undefined,
-      color:
-        tool === 'text'
-          ? draftTextColor
-          : tool === 'signature'
-          ? draftSignatureColor
-          : undefined,
-      highlightColor: tool === 'highlight' ? draftHighlightColor : undefined,
-      opacity: tool === 'highlight' ? draftHighlightOpacity : undefined,
-    };
-
+    setSelectedPageId(blankId);
     clearExportOutput();
-    setAnnotationHistory((prev) => [...prev, annotations]);
-    setAnnotations((prev) => [...prev, newAnn]);
-  };
-
-  const handleUndo = () => {
-    if (annotationHistory.length === 0) {
-      return;
-    }
-    clearExportOutput();
-    const previous = annotationHistory[annotationHistory.length - 1];
-    setAnnotationHistory((prev) => prev.slice(0, -1));
-    setAnnotations(previous);
   };
 
   const handleClearPageAnnotations = () => {
-    if (!selectedPage) {
-      return;
-    }
-    clearExportOutput();
-    setAnnotationHistory((prev) => [...prev, annotations]);
-    setAnnotations((prev) => prev.filter((a) => a.pageId !== selectedPage.id));
+    if (!selectedPage) return;
+    commitAnnotations(annotations.filter((a) => a.pageId !== selectedPage.id));
+    setSelectedAnnotationId(null);
+    setEditingAnnotationId(null);
   };
 
-  const handleUpdateAnnotationText = (annId: string, nextText: string) => {
-    clearExportOutput();
-    setAnnotations((prev) =>
-      prev.map((a) => (a.id === annId ? { ...a, text: nextText } : a))
+  // Start editing an existing PDF text block inline (Adobe Edit PDF behavior)
+  const handleStartEditExistingText = (item: PdfEditableTextItem) => {
+    if (!selectedPage) return;
+    // Check if already edited
+    const existing = pageAnnotations.find(
+      (a) =>
+        a.type === 'text-edit' &&
+        a.originalRect &&
+        Math.abs(a.originalRect.x - item.x) < 0.005 &&
+        Math.abs(a.originalRect.y - item.y) < 0.005
     );
-  };
-
-  const handleRemoveAnnotation = (annId: string) => {
-    clearExportOutput();
-    setAnnotationHistory((prev) => [...prev, annotations]);
-    setAnnotations((prev) => prev.filter((a) => a.id !== annId));
-  };
-
-  const handleExportPdf = async () => {
-    if (!sourceBytes || pages.length === 0) {
+    if (existing) {
+      setSelectedAnnotationId(existing.id);
+      setEditingAnnotationId(existing.id);
       return;
     }
-    const requestId = ++exportRequestIdRef.current;
+
+    const newEdit: PdfAnnotation = {
+      id: `ann-edit-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      pageId: selectedPage.id,
+      type: 'text-edit',
+      x: item.x,
+      y: item.y,
+      width: Math.max(0.08, item.width + 0.02),
+      height: Math.max(0.024, item.height + 0.006),
+      originalRect: {
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.height,
+      },
+      coverColorHex: '#FFFFFF',
+      text: item.text,
+      fontSize: item.fontSize,
+      fontFamily: item.fontFamily,
+      isBold: item.isBold,
+      isItalic: item.isItalic,
+      color: 'ink',
+      opacity: 1,
+    };
+    commitAnnotations([...annotations, newEdit]);
+    setSelectedAnnotationId(newEdit.id);
+    setEditingAnnotationId(newEdit.id);
+  };
+
+  // Normalized canvas coordinate helper
+  const getNormalizedPoint = (clientX: number, clientY: number) => {
+    if (!canvasRef.current || !selectedPage) return null;
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const sx = (clientX - rect.left) / rect.width;
+    const sy = (clientY - rect.top) / rect.height;
+    return screenToPageNormalized(sx, sy, selectedPage.rotation);
+  };
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!selectedPage || e.button !== 0) return;
+    const pt = getNormalizedPoint(e.clientX, e.clientY);
+    if (!pt) return;
+
+    if (tool === 'select' || tool === 'edit-text') {
+      setSelectedAnnotationId(null);
+      setEditingAnnotationId(null);
+      return;
+    }
+
+    if (DRAG_CREATE_TOOLS.has(tool)) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDragCreate({
+        tool,
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
+        points: [{ x: pt.x, y: pt.y }],
+      });
+      return;
+    }
+
+    // Single-click placement tools: text, note, image, signature
+    const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let created: PdfAnnotation | null = null;
+
+    if (tool === 'text') {
+      created = {
+        id,
+        pageId: selectedPage.id,
+        type: 'text',
+        x: pt.x,
+        y: pt.y,
+        width: 0.28,
+        height: 0.04,
+        text: draftText.trim() || te.defaultDraftText,
+        fontSize: draftFontSize,
+        fontFamily: draftFontFamily,
+        isBold: draftBold,
+        isItalic: draftItalic,
+        color: draftTextColor,
+        opacity: 1,
+      };
+    } else if (tool === 'note') {
+      created = {
+        id,
+        pageId: selectedPage.id,
+        type: 'note',
+        x: pt.x,
+        y: pt.y,
+        width: 0.24,
+        height: 0.09,
+        text: draftNoteText.trim() || te.notePlaceholder,
+        opacity: 0.96,
+      };
+    } else if (tool === 'image') {
+      if (!draftImageDataUrl) {
+        imageInputRef.current?.click();
+        return;
+      }
+      created = {
+        id,
+        pageId: selectedPage.id,
+        type: 'image',
+        x: pt.x,
+        y: pt.y,
+        width: 0.26,
+        height: 0.16,
+        imageDataUrl: draftImageDataUrl,
+        opacity: 1,
+      };
+    } else if (tool === 'signature') {
+      if (draftSignatureTab === 'draw' && drawnSignatureUrl) {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: 'signature',
+          x: pt.x,
+          y: pt.y,
+          width: 0.24,
+          height: 0.09,
+          imageDataUrl: drawnSignatureUrl,
+          opacity: 1,
+        };
+      } else {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: 'signature',
+          x: pt.x,
+          y: pt.y,
+          width: 0.24,
+          height: 0.05,
+          text: draftSignature.trim() || 'LokiDocument',
+          fontSize: 22,
+          color: draftSignatureColor,
+          opacity: 1,
+        };
+      }
+    }
+
+    if (created) {
+      commitAnnotations([...annotations, created]);
+      setSelectedAnnotationId(created.id);
+      if (created.type === 'text' || created.type === 'note') {
+        setEditingAnnotationId(created.id);
+      }
+      setTool('select');
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pt = getNormalizedPoint(e.clientX, e.clientY);
+    if (!pt) return;
+
+    if (moveResizeRef.current) {
+      const mr = moveResizeRef.current;
+      const dx = pt.x - mr.startX;
+      const dy = pt.y - mr.startY;
+      if (mr.mode === 'move') {
+        updateAnnotationInPlace(mr.annId, {
+          x: Math.max(0, Math.min(0.95, mr.origX + dx)),
+          y: Math.max(0, Math.min(0.95, mr.origY + dy)),
+          ...(mr.origX2 !== -1
+            ? {
+                x2: Math.max(0, Math.min(0.98, mr.origX2 + dx)),
+                y2: Math.max(0, Math.min(0.98, mr.origY2 + dy)),
+              }
+            : {}),
+        });
+      } else {
+        if (mr.origX2 !== -1) {
+          updateAnnotationInPlace(mr.annId, {
+            x2: Math.max(0.01, Math.min(0.99, pt.x)),
+            y2: Math.max(0.01, Math.min(0.99, pt.y)),
+          });
+        } else {
+          updateAnnotationInPlace(mr.annId, {
+            width: Math.max(0.03, Math.min(1 - mr.origX, mr.origW + dx)),
+            height: Math.max(0.018, Math.min(1 - mr.origY, mr.origH + dy)),
+          });
+        }
+      }
+      return;
+    }
+
+    if (dragCreate) {
+      setDragCreate((prev) =>
+        prev
+          ? {
+              ...prev,
+              curX: pt.x,
+              curY: pt.y,
+              points:
+                prev.tool === 'draw' ? [...prev.points, { x: pt.x, y: pt.y }] : prev.points,
+            }
+          : null
+      );
+    }
+  };
+
+  const handleCanvasPointerUp = () => {
+    if (moveResizeRef.current) {
+      const snap = moveResizeRef.current.snapshot;
+      setUndoStack((hist) => [...hist.slice(-39), snap]);
+      setRedoStack([]);
+      moveResizeRef.current = null;
+      return;
+    }
+
+    if (dragCreate && selectedPage) {
+      const dc = dragCreate;
+      setDragCreate(null);
+
+      const minX = Math.min(dc.startX, dc.curX);
+      const minY = Math.min(dc.startY, dc.curY);
+      const w = Math.abs(dc.curX - dc.startX);
+      const h = Math.abs(dc.curY - dc.startY);
+      const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      let created: PdfAnnotation | null = null;
+
+      if (dc.tool === 'draw') {
+        if (dc.points.length >= 2) {
+          const xs = dc.points.map((p) => p.x);
+          const ys = dc.points.map((p) => p.y);
+          created = {
+            id,
+            pageId: selectedPage.id,
+            type: 'draw',
+            x: Math.min(...xs),
+            y: Math.min(...ys),
+            width: Math.max(0.02, Math.max(...xs) - Math.min(...xs)),
+            height: Math.max(0.02, Math.max(...ys) - Math.min(...ys)),
+            points: dc.points,
+            color: draftTextColor,
+            strokeWidth: draftStrokeWidth,
+            opacity: 1,
+          };
+        }
+      } else if (dc.tool === 'line' || dc.tool === 'arrow') {
+        if (Math.hypot(w, h) >= 0.015) {
+          created = {
+            id,
+            pageId: selectedPage.id,
+            type: dc.tool,
+            x: dc.startX,
+            y: dc.startY,
+            x2: dc.curX,
+            y2: dc.curY,
+            color: draftTextColor,
+            strokeWidth: draftStrokeWidth,
+            opacity: 1,
+          };
+        }
+      } else if (dc.tool === 'highlight') {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: 'highlight',
+          x: w < 0.015 ? dc.startX : minX,
+          y: h < 0.01 ? dc.startY : minY,
+          width: Math.max(0.18, w),
+          height: Math.max(0.024, h),
+          highlightColor: draftHighlightColor,
+          opacity: draftHighlightOpacity,
+        };
+      } else if (dc.tool === 'underline' || dc.tool === 'strikethrough') {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: dc.tool,
+          x: w < 0.015 ? dc.startX : minX,
+          y: h < 0.01 ? dc.startY : minY,
+          width: Math.max(0.16, w),
+          height: Math.max(0.02, h),
+          color: draftTextColor,
+          strokeWidth: draftStrokeWidth,
+          opacity: 1,
+        };
+      } else if (dc.tool === 'rect' || dc.tool === 'ellipse') {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: dc.tool,
+          x: minX,
+          y: minY,
+          width: Math.max(0.08, w),
+          height: Math.max(0.05, h),
+          color: draftTextColor,
+          strokeWidth: draftStrokeWidth,
+          opacity: 1,
+        };
+      } else if (dc.tool === 'whiteout') {
+        created = {
+          id,
+          pageId: selectedPage.id,
+          type: 'whiteout',
+          x: minX,
+          y: minY,
+          width: Math.max(0.08, w),
+          height: Math.max(0.025, h),
+          coverColorHex: draftCoverHex,
+          opacity: 1,
+        };
+      }
+
+      if (created) {
+        commitAnnotations([...annotations, created]);
+        setSelectedAnnotationId(created.id);
+      }
+    }
+  };
+
+  const startMoveOrResize = (
+    e: React.PointerEvent,
+    ann: PdfAnnotation,
+    mode: 'move' | 'resize'
+  ) => {
+    e.stopPropagation();
+    const pt = getNormalizedPoint(e.clientX, e.clientY);
+    if (!pt) return;
+    setSelectedAnnotationId(ann.id);
+    moveResizeRef.current = {
+      mode,
+      annId: ann.id,
+      startX: pt.x,
+      startY: pt.y,
+      origX: ann.x,
+      origY: ann.y,
+      origW: ann.width ?? 0.22,
+      origH: ann.height ?? 0.04,
+      origX2: ann.x2 !== undefined ? ann.x2 : -1,
+      origY2: ann.y2 !== undefined ? ann.y2 : -1,
+      snapshot: annotations,
+    };
+  };
+
+  // Signature Draw Pad handlers
+  const handleSigPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    sigDrawingRef.current = true;
+    ctx.strokeStyle = resolveInkHex(draftSignatureColor);
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+  };
+
+  const handleSigPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!sigDrawingRef.current) return;
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.stroke();
+  };
+
+  const handleSigPointerUp = () => {
+    if (!sigDrawingRef.current) return;
+    sigDrawingRef.current = false;
+    const canvas = sigCanvasRef.current;
+    if (canvas) {
+      setDrawnSignatureUrl(canvas.toDataURL('image/png'));
+    }
+  };
+
+  const handleClearSigPad = () => {
+    const canvas = sigCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setDrawnSignatureUrl('');
+  };
+
+  const handleExport = async () => {
+    if (!sourceBytes || pages.length === 0) return;
+    const reqId = ++exportRequestIdRef.current;
     setIsExporting(true);
     setErrorMessage('');
     clearExportOutput();
@@ -384,132 +943,285 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         pages,
         annotations
       );
-      if (!isMountedRef.current || exportRequestIdRef.current !== requestId) {
-        return;
-      }
+      if (!isMountedRef.current || reqId !== exportRequestIdRef.current) return;
       setExportedArtifact(artifact);
     } catch (err) {
-      if (!isMountedRef.current || exportRequestIdRef.current !== requestId) {
-        return;
-      }
+      if (!isMountedRef.current || reqId !== exportRequestIdRef.current) return;
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : te.exportFailed
+        err instanceof DomainError ? err.message : te.exportFailed
       );
     } finally {
-      if (isMountedRef.current && exportRequestIdRef.current === requestId) {
+      if (isMountedRef.current && reqId === exportRequestIdRef.current) {
         setIsExporting(false);
       }
     }
   };
 
-  const currentPageAnnotations = useMemo(
-    () =>
-      selectedPage
-        ? annotations.filter((a) => a.pageId === selectedPage.id)
-        : [],
-    [annotations, selectedPage]
-  );
+  const canvasCursorClass =
+    tool === 'select'
+      ? 'adobe-cursor-select'
+      : tool === 'edit-text' || tool === 'text'
+      ? 'adobe-cursor-text'
+      : tool === 'image' || tool === 'signature' || tool === 'note'
+      ? 'adobe-cursor-stamp'
+      : 'adobe-cursor-crosshair';
+
+  const toolButtons: Array<{ id: EditorTool; label: string; icon: React.ReactNode }> = [
+    {
+      id: 'select',
+      label: te.toolSelect,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M4 2.5L14.5 9.5L9.5 10.6L7.5 15.5L4 2.5Z" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'edit-text',
+      label: te.toolEditText,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3 4.5H11M7 4.5V13.5M11.5 12.5L15 9L16.5 10.5L13 14H11.5V12.5Z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'text',
+      label: te.toolText,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M3.5 4H14.5M9 4V14.5M6.5 14.5H11.5" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'highlight',
+      label: te.toolHighlight,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M10.5 3L15 7.5L8 14.5H3.5V10L10.5 3Z" strokeLinejoin="round" />
+          <path d="M3 16H15" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'underline',
+      label: te.toolUnderline,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M5 3.5V8.5C5 10.7 6.8 12.5 9 12.5C11.2 12.5 13 10.7 13 8.5V3.5M3.5 15.5H14.5" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'strikethrough',
+      label: te.toolStrikethrough,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M3 9H15M12 5.5C12 4.2 10.7 3.5 9 3.5C7.2 3.5 6 4.4 6 5.6M6 12.5C6 13.8 7.3 14.5 9 14.5C10.8 14.5 12 13.6 12 12.2" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'draw',
+      label: te.toolDraw,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3 14C5.5 9 8 12 10.5 7.5C12 5 14 4 15 4" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'rect',
+      label: te.toolRect,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <rect x="3" y="4.5" width="12" height="9" rx="1.2" />
+        </svg>
+      ),
+    },
+    {
+      id: 'ellipse',
+      label: te.toolEllipse,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <ellipse cx="9" cy="9" rx="6" ry="4.5" />
+        </svg>
+      ),
+    },
+    {
+      id: 'line',
+      label: te.toolLine,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M3.5 14.5L14.5 3.5" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'arrow',
+      label: te.toolArrow,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+          <path d="M3.5 14.5L14.5 3.5M8.5 3.5H14.5V9.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'whiteout',
+      label: te.toolWhiteout,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3 13.5L8.5 8L13 12.5L10.5 15H4.5L3 13.5Z" fill="currentColor" fillOpacity="0.2" />
+          <path d="M8.5 8L12 4.5L15.5 8L12 11.5" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'note',
+      label: te.toolNote,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3.5 3.5H14.5V11L11 14.5H3.5V3.5Z" strokeLinejoin="round" />
+          <path d="M11 14.5V11H14.5" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'image',
+      label: te.toolImage,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <rect x="2.5" y="3.5" width="13" height="11" rx="1.5" />
+          <circle cx="6.5" cy="7" r="1.2" fill="currentColor" />
+          <path d="M3.5 13L7.5 9.5L10.5 12L12.5 10L15 12.5" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'signature',
+      label: te.toolSignature,
+      icon: (
+        <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M3 13C5 7 7 7 7.5 11C8 14 10 8 11.5 10C12.5 11.3 13.5 11 15 10.5M3 15.5H15" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ),
+    },
+  ];
 
   return (
-    <section
-      id="panel-editor"
-      aria-label={te.heading}
-      className="workspace-panel"
-    >
-      <div className="tool-page-header tool-page-header--split">
-        <div className="tool-page-header-main">
+    <section className="workspace-page" aria-labelledby="editor-heading">
+      <div className="workspace-hero">
+        <div className="workspace-hero-top">
           {onBackHome && (
             <button
               type="button"
-              className="btn-ghost tool-page-back"
+              className="btn-back-home"
               onClick={onBackHome}
             >
-              &larr; {t.common.backToAllTools}
+              {t.common.backToHome}
             </button>
           )}
-          <div className="tool-page-title-row">
-            <div className="tool-icon-frame tool-icon-frame--editor tool-page-icon-frame">
-              <ToolIcon id="editor" />
-            </div>
-            <div>
-              <h1 className="workspace-title">{te.heading}</h1>
-              <p className="workspace-desc">{te.subtitle}</p>
-            </div>
+          <div className="workspace-hero-badge">
+            <ToolIcon id="editor" />
+            <span>{te.heading}</span>
           </div>
         </div>
-        <div className="dropzone-actions">
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="file-input-hidden"
-            aria-hidden="true"
-            tabIndex={-1}
-            accept=".pdf,application/pdf"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) {
-                void handleFileChange(file);
-              }
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isLoadingDoc || isExporting}
-          >
-            {te.openPdfButton}
-          </button>
-          <button
-            type="button"
-            className="chip-btn"
-            onClick={() => void handleCreateSample()}
-            disabled={isLoadingDoc || isExporting}
-          >
-            {t.common.createSamplePdf}
-          </button>
-          {sourceBytes && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={handlePurgeNow}
-              disabled={isLoadingDoc || isExporting}
-            >
-              {t.privacy.deleteDataNow}
-            </button>
-          )}
-        </div>
+        <h1 id="editor-heading" className="workspace-title">
+          {te.heading}
+        </h1>
+        <p className="workspace-subtitle">{te.subtitle}</p>
       </div>
 
-      <PrivacyNotice variant="local" onNavigate={onNavigate} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleOpenPdf(file);
+          }
+          e.target.value = '';
+        }}
+      />
 
-      {dataClearedNotice && !sourceBytes && (
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            handlePickStampImage(file);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {pages.length > 0 && (
+        <div className="adobe-top-bar">
+          <div className="adobe-file-meta">
+            <strong>{fileName}</strong>
+            <span className="control-help">
+              {fmt(te.docStats, { pages: pages.length, annotations: annotations.length })}
+            </span>
+          </div>
+          <div className="adobe-top-actions">
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {te.openPdfButton}
+            </button>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => void handleExport()}
+              disabled={isExporting}
+            >
+              {isExporting ? te.exportingButton : te.exportButton}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div className="state-panel state-panel--error" role="alert">
+          <p className="error-text">{errorMessage}</p>
+        </div>
+      )}
+
+      {dataClearedNotice && pages.length === 0 && (
         <div className="state-panel" role="status" aria-live="polite">
           <p className="control-help">{t.privacy.dataClearedNotice}</p>
         </div>
       )}
 
-      {errorMessage && (
-        <div className="status-banner status-banner--error" role="alert">
-          {errorMessage}
-        </div>
-      )}
-
       {isLoadingDoc && (
         <GeneralLoader
-          variant="panel"
           title={te.loadingTitle}
           subtitle={te.loadingSubtitle}
           motionPaused={motionPaused}
         />
       )}
 
-      {!isLoadingDoc && !sourceBytes && (
-        <div className="surface-pane stage-pane">
-          <div className="dropzone">
+      {!isLoadingDoc && pages.length === 0 && (
+        <div className="workflow-card workflow-card--centered">
+          <div
+            className="dropzone"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const file = e.dataTransfer.files?.[0];
+              if (file) {
+                void handleOpenPdf(file);
+              }
+            }}
+          >
             <div className="dropzone-info">
               <span className="dropzone-title">{te.emptyTitle}</span>
               <span className="dropzone-hint">{te.emptyHint}</span>
@@ -522,470 +1234,1261 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               >
                 {te.pickPdfButton}
               </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => void handleCreateSample()}
-              >
-                {t.common.createSamplePdf}
-              </button>
             </div>
           </div>
+          <PrivacyNotice
+            variant="local"
+            onNavigate={onNavigate}
+            className="workflow-privacy-notice"
+          />
         </div>
       )}
 
-      {!isLoadingDoc && sourceBytes && selectedPage && (
-        <div className="editor-grid">
-          <aside className="surface-pane page-rail" aria-label={te.pageListAria}>
-            <div className="rail-header">
-              <span className="control-label">
-                {fmt(te.pagesHeader, { count: pages.length })}
-              </span>
+      {!isLoadingDoc && pages.length > 0 && (
+        <>
+          {/* Adobe-style Ribbon Toolbar */}
+          <div className="adobe-ribbon" role="toolbar" aria-label={te.toolsAria}>
+            <div className="adobe-ribbon-tools">
+              {toolButtons.map((tb) => (
+                <button
+                  key={tb.id}
+                  type="button"
+                  className={`adobe-tool-btn ${tool === tb.id ? 'adobe-tool-btn--active' : ''}`}
+                  aria-pressed={tool === tb.id}
+                  title={tb.label}
+                  onClick={() => {
+                    setTool(tb.id);
+                    if (tb.id !== 'select') {
+                      setEditingAnnotationId(null);
+                    }
+                  }}
+                >
+                  {tb.icon}
+                  <span>{tb.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="adobe-ribbon-utils">
               <button
                 type="button"
-                className="chip-btn"
-                onClick={handleAddBlankPage}
+                className="btn-icon"
+                aria-label={te.zoomOutAria}
+                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
               >
-                {te.addBlankButton}
+                −
               </button>
-            </div>
-
-            <ul className="rail-list">
-              {pages.map((page, index) => (
-                <li
-                  key={page.id}
-                  className={`page-thumb-item${
-                    page.id === selectedPage.id ? ' is-selected' : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    className="page-thumb-select"
-                    onClick={() => setSelectedPageId(page.id)}
-                  >
-                    <div
-                      className="page-mini-sheet"
-                      style={{ transform: `rotate(${page.rotation}deg)` }}
-                    >
-                      {page.thumbnailDataUrl ? (
-                        <img
-                          src={page.thumbnailDataUrl}
-                          alt={fmt(te.previewAlt, { label: page.label })}
-                          className="page-mini-sheet-img"
-                        />
-                      ) : (
-                        <span>{index + 1}</span>
-                      )}
-                    </div>
-                    <div className="page-thumb-label">
-                      <span className="page-thumb-title">
-                        {index + 1}. {page.label}
-                      </span>
-                      <span className="page-thumb-rot">
-                        {fmt(te.rotationLabel, { deg: page.rotation })}
-                      </span>
-                    </div>
-                  </button>
-
-                  <div className="page-thumb-actions">
-                    <button
-                      type="button"
-                      className="mini-action-btn"
-                      title={te.rotateTitle}
-                      aria-label={fmt(te.rotateAria, { num: index + 1 })}
-                      onClick={() => handleRotatePage(page.id)}
-                    >
-                      &#8635;
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-action-btn"
-                      title={te.moveUpTitle}
-                      aria-label={fmt(te.moveUpAria, { num: index + 1 })}
-                      disabled={index === 0}
-                      onClick={() => handleMovePage(index, -1)}
-                    >
-                      &uarr;
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-action-btn"
-                      title={te.moveDownTitle}
-                      aria-label={fmt(te.moveDownAria, { num: index + 1 })}
-                      disabled={index === pages.length - 1}
-                      onClick={() => handleMovePage(index, 1)}
-                    >
-                      &darr;
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-action-btn"
-                      title={te.deleteTitle}
-                      aria-label={fmt(te.deleteAria, { num: index + 1 })}
-                      disabled={pages.length <= 1}
-                      onClick={() => handleDeletePage(page.id)}
-                    >
-                      &times;
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </aside>
-
-          <div className="surface-pane canvas-pane">
-            <div className="editor-toolbar">
-              <div className="tool-group" role="group" aria-label={te.toolsAria}>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  aria-pressed={tool === 'select'}
-                  onClick={() => setTool('select')}
-                >
-                  {te.toolSelect}
-                </button>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  aria-pressed={tool === 'text'}
-                  onClick={() => setTool('text')}
-                >
-                  {te.toolText}
-                </button>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  aria-pressed={tool === 'highlight'}
-                  onClick={() => setTool('highlight')}
-                >
-                  {te.toolHighlight}
-                </button>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  aria-pressed={tool === 'signature'}
-                  onClick={() => setTool('signature')}
-                >
-                  {te.toolSignature}
-                </button>
-              </div>
-
-              <div className="tool-group">
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  aria-label={te.zoomOutAria}
-                  onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.15) * 100) / 100))}
-                >
-                  &minus;
-                </button>
-                <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  aria-label={te.zoomInAria}
-                  onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.15) * 100) / 100))}
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  disabled={annotationHistory.length === 0}
-                  onClick={handleUndo}
-                >
-                  {te.undoButton}
-                </button>
-                <button
-                  type="button"
-                  className="tool-btn"
-                  disabled={currentPageAnnotations.length === 0}
-                  onClick={handleClearPageAnnotations}
-                >
-                  {te.clearPageButton}
-                </button>
-              </div>
-            </div>
-
-            <div className="canvas-well">
-              <div
-                ref={canvasRef}
-                className="pdf-page-canvas pdf-page-canvas--rendered"
-                data-tool={tool}
-                style={
-                  {
-                    '--canvas-zoom': zoom,
-                    '--canvas-rot': `${selectedPage.rotation}deg`,
-                  } as React.CSSProperties
-                }
-                onClick={handleCanvasClick}
+              <span className="mono-badge">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label={te.zoomInAria}
+                onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
               >
-                {selectedPage.sourcePageIndex !== null ? (
-                  activePreviewUrl ? (
-                    <img
-                      src={activePreviewUrl}
-                      alt={fmt(te.canvasAlt, { label: selectedPage.label })}
-                      className="pdf-page-canvas-img"
-                    />
-                  ) : isPreviewLoading ? (
-                    <div className="pdf-blank-placeholder">
-                      <GeneralLoader
-                        variant="inline"
-                        title={te.previewLoadingTitle}
-                        subtitle={te.previewLoadingSubtitle}
-                        motionPaused={motionPaused}
-                      />
-                    </div>
-                  ) : (
-                    <div className="pdf-blank-placeholder">
-                      {selectedPage.label}
-                    </div>
-                  )
-                ) : (
-                  <div className="pdf-blank-placeholder">
-                    <span>{te.blankPageCanvasTitle}</span>
-                    <span>{te.blankPageCanvasHint}</span>
-                  </div>
-                )}
-
-                <div className="annotation-layer">
-                  {currentPageAnnotations.map((ann) => (
-                    <div
-                      key={ann.id}
-                      className="annotation-item"
-                      style={{
-                        left: `${ann.x * 100}%`,
-                        top: `${ann.y * 100}%`,
-                      }}
-                    >
-                      <div className="annotation-item-wrap">
-                        {ann.type === 'text' && (
-                          <input
-                            type="text"
-                            className={`annotation-text annotation-color--${ann.color ?? 'ink'}`}
-                            aria-label={te.annotationTextAria}
-                            value={ann.text ?? ''}
-                            style={{ fontSize: `${ann.fontSize ?? 13}px` }}
-                            onChange={(e) =>
-                              handleUpdateAnnotationText(ann.id, e.target.value)
-                            }
-                          />
-                        )}
-                        {ann.type === 'highlight' && (
-                          <div
-                            className={`annotation-highlight annotation-highlight--${ann.highlightColor ?? 'amber'}`}
-                            style={{ opacity: Math.min(1, (ann.opacity ?? 0.42) + 0.35) }}
-                            aria-label={te.annotationHighlightAria}
-                          />
-                        )}
-                        {ann.type === 'signature' && (
-                          <div
-                            className={`annotation-signature annotation-color--${ann.color ?? 'navy'}`}
-                          >
-                            {ann.text || DEFAULT_SIGNATURE_PLACEHOLDER}
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          className="annotation-remove-btn"
-                          title={te.removeAnnotationAria}
-                          aria-label={te.removeAnnotationAria}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRemoveAnnotation(ann.id);
-                          }}
-                        >
-                          &times;
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                +
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+              >
+                {te.undoButton}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+              >
+                {te.redoButton}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleClearPageAnnotations}
+                disabled={pageAnnotations.length === 0}
+              >
+                {te.clearPageButton}
+              </button>
             </div>
           </div>
 
-          <aside className="surface-pane inspector-pane" aria-label={te.inspectorAria}>
-            <div className="control-group">
-              <span className="control-label">{t.common.activeDocument}</span>
-              <span className="active-file-name" title={fileName}>
-                {fileName}
-              </span>
-              <span className="active-file-specs">
-                {fmt(te.docStats, { pages: pages.length, annotations: annotations.length })}
-              </span>
-            </div>
-
-            <hr className="control-divider" />
-
-            {tool === 'text' && (
-              <div className="control-group">
-                <label className="control-label" htmlFor="editor-draft-text">
-                  {te.draftTextLabel}
-                </label>
-                <input
-                  id="editor-draft-text"
-                  type="text"
-                  className="text-input"
-                  value={draftText}
-                  onChange={(e) => setDraftText(e.target.value)}
-                />
-                <label className="control-label" htmlFor="editor-font-size">
-                  {fmt(te.fontSizeLabel, { size: draftFontSize })}
-                </label>
-                <input
-                  id="editor-font-size"
-                  type="range"
-                  className="range-input"
-                  min={10}
-                  max={24}
-                  value={draftFontSize}
-                  onChange={(e) => setDraftFontSize(Number(e.target.value))}
-                />
-                <span className="control-label">{te.textInkColorLabel}</span>
-                <div className="swatch-grid" role="group" aria-label={te.textInkColorAria}>
-                  {INK_SWATCH_IDS.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="swatch-btn"
-                      aria-pressed={draftTextColor === id}
-                      onClick={() => setDraftTextColor(id)}
-                    >
-                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
-                      <span>{te.inkColors[id]}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="control-help">{te.textToolHelp}</p>
-              </div>
-            )}
-
-            {tool === 'highlight' && (
-              <div className="control-group">
-                <span className="control-label">{te.highlightColorLabel}</span>
-                <div className="swatch-grid" role="group" aria-label={te.highlightColorAria}>
-                  {HIGHLIGHT_SWATCH_IDS.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="swatch-btn"
-                      aria-pressed={draftHighlightColor === id}
-                      onClick={() => setDraftHighlightColor(id)}
-                    >
-                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
-                      <span>{te.highlightColors[id]}</span>
-                    </button>
-                  ))}
-                </div>
-                <label className="control-label" htmlFor="editor-highlight-opacity">
-                  {fmt(te.opacityLabel, { percent: Math.round(draftHighlightOpacity * 100) })}
-                </label>
-                <input
-                  id="editor-highlight-opacity"
-                  type="range"
-                  className="range-input"
-                  min={20}
-                  max={70}
-                  value={Math.round(draftHighlightOpacity * 100)}
-                  onChange={(e) => setDraftHighlightOpacity(Number(e.target.value) / 100)}
-                />
-                <p className="control-help">{te.highlightToolHelp}</p>
-              </div>
-            )}
-
-            {tool === 'signature' && (
-              <div className="control-group">
-                <label className="control-label" htmlFor="editor-signature-text">
-                  {te.signatureNameLabel}
-                </label>
-                <input
-                  id="editor-signature-text"
-                  type="text"
-                  className="text-input"
-                  value={draftSignature}
-                  onChange={(e) => setDraftSignature(e.target.value)}
-                />
-                <span className="control-label">{te.signatureInkColorLabel}</span>
-                <div className="swatch-grid" role="group" aria-label={te.signatureInkColorAria}>
-                  {INK_SWATCH_IDS.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="swatch-btn"
-                      aria-pressed={draftSignatureColor === id}
-                      onClick={() => setDraftSignatureColor(id)}
-                    >
-                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
-                      <span>{te.inkColors[id]}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="control-help">{te.signatureToolHelp}</p>
-              </div>
-            )}
-
-            {tool === 'select' && (
-              <div className="control-group">
-                <span className="control-label">{te.selectModeTitle}</span>
-                <p className="control-help">{te.selectModeHelp}</p>
-              </div>
-            )}
-
-            <hr className="control-divider" />
-
-            {isExporting && (
-              <GeneralLoader
-                variant="inline"
-                title={te.exportingTitle}
-                subtitle={te.exportingSubtitle}
-                motionPaused={motionPaused}
-              />
-            )}
-
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={isExporting}
-              onClick={() => void handleExportPdf()}
-            >
-              {isExporting ? te.exportingButton : te.exportButton}
-            </button>
-
-            {exportedArtifact && exportUrl && (
-              <div
-                className="state-panel state-panel--complete"
-                role="status"
-                aria-live="polite"
-              >
-                <div className="state-heading-row">
-                  <span className="control-label">{te.readyTitle}</span>
-                  <span className="state-metric">
-                    {formatBytes(exportedArtifact.sizeBytes)}
-                  </span>
-                </div>
-                <span className="active-file-specs">
-                  {exportedArtifact.fileName} ({exportedArtifact.pageCount} {t.common.pages})
-                </span>
-                <a
-                  href={exportUrl}
-                  download={exportedArtifact.fileName}
-                  className="btn-primary download-link"
-                >
-                  {te.downloadEditedButton}
-                </a>
+          <div className="editor-grid adobe-editor-grid">
+            {/* Left Page Organizer */}
+            <aside className="editor-pages-panel" aria-label={te.pageListAria}>
+              <div className="panel-header-row">
+                <h3>{fmt(te.pagesHeader, { count: pages.length })}</h3>
                 <button
                   type="button"
-                  className="btn-ghost"
-                  onClick={handlePurgeNow}
+                  className="btn-secondary btn-sm"
+                  onClick={handleAddBlankPage}
                 >
-                  {t.privacy.deleteDataNow}
+                  {te.addBlankButton}
                 </button>
-                <PrivacyNotice variant="done" onNavigate={onNavigate} />
               </div>
-            )}
-          </aside>
-        </div>
+              <ul className="page-thumb-list">
+                {pages.map((page, index) => {
+                  const isSelected = selectedPage?.id === page.id;
+                  return (
+                    <li
+                      key={page.id}
+                      className={`page-thumb-card ${isSelected ? 'page-thumb-card--active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="page-thumb-select"
+                        onClick={() => {
+                          setSelectedPageId(page.id);
+                          setSelectedAnnotationId(null);
+                          setEditingAnnotationId(null);
+                        }}
+                      >
+                        <div className="page-thumb-frame">
+                          {page.thumbnailDataUrl ? (
+                            <img
+                              src={page.thumbnailDataUrl}
+                              alt={fmt(te.previewAlt, { label: page.label })}
+                              style={{ transform: `rotate(${page.rotation}deg)` }}
+                            />
+                          ) : (
+                            <div className="blank-page-placeholder">
+                              {te.blankPageCanvasTitle}
+                            </div>
+                          )}
+                        </div>
+                        <div className="page-thumb-meta">
+                          <strong>
+                            {index + 1}. {page.label}
+                          </strong>
+                          {page.rotation !== 0 && (
+                            <span className="meta-pill">
+                              {fmt(te.rotationLabel, { deg: page.rotation })}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      <div className="page-thumb-actions">
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title={te.rotateLeftTitle}
+                          aria-label={fmt(te.rotateLeftAria, { num: index + 1 })}
+                          onClick={() => handleRotatePage(page.id, -90)}
+                        >
+                          ↺
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title={te.rotateTitle}
+                          aria-label={fmt(te.rotateAria, { num: index + 1 })}
+                          onClick={() => handleRotatePage(page.id, 90)}
+                        >
+                          ↻
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title={te.moveUpTitle}
+                          aria-label={fmt(te.moveUpAria, { num: index + 1 })}
+                          disabled={index === 0}
+                          onClick={() => handleMovePage(index, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title={te.moveDownTitle}
+                          aria-label={fmt(te.moveDownAria, { num: index + 1 })}
+                          disabled={index === pages.length - 1}
+                          onClick={() => handleMovePage(index, 1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          title={te.duplicatePageTitle}
+                          aria-label={fmt(te.duplicatePageAria, { num: index + 1 })}
+                          onClick={() => handleDuplicatePage(index)}
+                        >
+                          ⧉
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-icon btn-icon--danger"
+                          title={te.deleteTitle}
+                          aria-label={fmt(te.deleteAria, { num: index + 1 })}
+                          disabled={pages.length <= 1}
+                          onClick={() => handleDeletePage(page.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </aside>
+
+            {/* Center Interactive Canvas */}
+            <div className="editor-canvas-panel">
+              <div className="editor-canvas-viewport">
+                {isPreviewLoading && (
+                  <GeneralLoader
+                    variant="inline"
+                    title={te.previewLoadingTitle}
+                    subtitle={te.previewLoadingSubtitle}
+                    motionPaused={motionPaused}
+                  />
+                )}
+                {selectedPage && (
+                  <div
+                    ref={canvasRef}
+                    className={`editor-page-canvas ${canvasCursorClass}`}
+                    style={{ width: `${Math.round(580 * zoom)}px` }}
+                    onPointerDown={handleCanvasPointerDown}
+                    onPointerMove={handleCanvasPointerMove}
+                    onPointerUp={handleCanvasPointerUp}
+                  >
+                    {activePreviewUrl ? (
+                      <img
+                        src={activePreviewUrl}
+                        alt={fmt(te.canvasAlt, { label: selectedPage.label })}
+                        className="editor-page-img"
+                        style={{ transform: `rotate(${selectedPage.rotation}deg)` }}
+                        draggable={false}
+                      />
+                    ) : (
+                      <div className="editor-blank-canvas">
+                        <span>{te.blankPageCanvasTitle}</span>
+                        <small>{te.blankPageCanvasHint}</small>
+                      </div>
+                    )}
+
+                    {/* Editable Existing PDF Text Layer (Adobe Edit PDF) */}
+                    {(tool === 'edit-text' || tool === 'select') &&
+                      editableTextItems.map((item) => {
+                        const alreadyEdited = pageAnnotations.some(
+                          (a) =>
+                            a.type === 'text-edit' &&
+                            a.originalRect &&
+                            Math.abs(a.originalRect.x - item.x) < 0.005 &&
+                            Math.abs(a.originalRect.y - item.y) < 0.005
+                        );
+                        if (alreadyEdited) return null;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`adobe-existing-text-box ${
+                              tool === 'edit-text' ? 'adobe-existing-text-box--visible' : ''
+                            }`}
+                            style={{
+                              left: `${item.x * 100}%`,
+                              top: `${item.y * 100}%`,
+                              width: `${item.width * 100}%`,
+                              height: `${item.height * 100}%`,
+                            }}
+                            title={item.text}
+                            onPointerDown={(e) => {
+                              if (tool === 'edit-text') {
+                                e.stopPropagation();
+                                handleStartEditExistingText(item);
+                              }
+                            }}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              handleStartEditExistingText(item);
+                            }}
+                          />
+                        );
+                      })}
+
+                    {/* SVG Overlay for vector shapes, lines, arrows, freehand drawings & live drag preview */}
+                    <svg
+                      className="adobe-svg-layer"
+                      viewBox="0 0 1000 1000"
+                      preserveAspectRatio="none"
+                    >
+                      {pageAnnotations.map((ann) => {
+                        const stroke = resolveInkHex(ann.color, ann.colorHex);
+                        const sw = (ann.strokeWidth ?? 2) * 1.4;
+                        if (ann.type === 'draw' && ann.points && ann.points.length >= 2) {
+                          const d = ann.points
+                            .map(
+                              (p, i) =>
+                                `${i === 0 ? 'M' : 'L'} ${(p.x * 1000).toFixed(1)} ${(
+                                  p.y * 1000
+                                ).toFixed(1)}`
+                            )
+                            .join(' ');
+                          return (
+                            <path
+                              key={ann.id}
+                              d={d}
+                              fill="none"
+                              stroke={stroke}
+                              strokeWidth={sw}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          );
+                        }
+                        if (ann.type === 'line' || ann.type === 'arrow') {
+                          const x1 = ann.x * 1000;
+                          const y1 = ann.y * 1000;
+                          const x2 = (ann.x2 ?? ann.x + 0.2) * 1000;
+                          const y2 = (ann.y2 ?? ann.y) * 1000;
+                          const angle = Math.atan2(y2 - y1, x2 - x1);
+                          const headLen = Math.max(14, sw * 5);
+                          const wx1 = x2 - headLen * Math.cos(angle - Math.PI / 6);
+                          const wy1 = y2 - headLen * Math.sin(angle - Math.PI / 6);
+                          const wx2 = x2 - headLen * Math.cos(angle + Math.PI / 6);
+                          const wy2 = y2 - headLen * Math.sin(angle + Math.PI / 6);
+                          return (
+                            <g key={ann.id}>
+                              <line
+                                x1={x1}
+                                y1={y1}
+                                x2={x2}
+                                y2={y2}
+                                stroke={stroke}
+                                strokeWidth={sw}
+                                strokeLinecap="round"
+                              />
+                              {ann.type === 'arrow' && (
+                                <path
+                                  d={`M ${wx1} ${wy1} L ${x2} ${y2} L ${wx2} ${wy2}`}
+                                  fill="none"
+                                  stroke={stroke}
+                                  strokeWidth={sw}
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              )}
+                            </g>
+                          );
+                        }
+                        return null;
+                      })}
+
+                      {/* Live drag-create preview */}
+                      {dragCreate && dragCreate.tool === 'draw' && dragCreate.points.length >= 2 && (
+                        <path
+                          d={dragCreate.points
+                            .map(
+                              (p, i) =>
+                                `${i === 0 ? 'M' : 'L'} ${(p.x * 1000).toFixed(1)} ${(
+                                  p.y * 1000
+                                ).toFixed(1)}`
+                            )
+                            .join(' ')}
+                          fill="none"
+                          stroke={resolveInkHex(draftTextColor)}
+                          strokeWidth={draftStrokeWidth * 1.4}
+                          strokeLinecap="round"
+                        />
+                      )}
+                      {dragCreate && (dragCreate.tool === 'line' || dragCreate.tool === 'arrow') && (
+                        <line
+                          x1={dragCreate.startX * 1000}
+                          y1={dragCreate.startY * 1000}
+                          x2={dragCreate.curX * 1000}
+                          y2={dragCreate.curY * 1000}
+                          stroke={resolveInkHex(draftTextColor)}
+                          strokeWidth={draftStrokeWidth * 1.4}
+                          strokeDasharray="6 4"
+                        />
+                      )}
+                    </svg>
+
+                    {/* Live rectangular drag-create preview */}
+                    {dragCreate &&
+                      dragCreate.tool !== 'draw' &&
+                      dragCreate.tool !== 'line' &&
+                      dragCreate.tool !== 'arrow' && (
+                        <div
+                          className="adobe-drag-preview"
+                          style={{
+                            left: `${Math.min(dragCreate.startX, dragCreate.curX) * 100}%`,
+                            top: `${Math.min(dragCreate.startY, dragCreate.curY) * 100}%`,
+                            width: `${Math.abs(dragCreate.curX - dragCreate.startX) * 100}%`,
+                            height: `${Math.abs(dragCreate.curY - dragCreate.startY) * 100}%`,
+                            borderRadius: dragCreate.tool === 'ellipse' ? '50%' : '2px',
+                            backgroundColor:
+                              dragCreate.tool === 'highlight'
+                                ? resolveHighlightRgba(draftHighlightColor, draftHighlightOpacity)
+                                : dragCreate.tool === 'whiteout'
+                                ? draftCoverHex
+                                : 'transparent',
+                          }}
+                        />
+                      )}
+
+                    {/* Interactive Annotations Layer */}
+                    {pageAnnotations.map((ann) => {
+                      const isSelected = ann.id === selectedAnnotationId;
+                      const isEditing = ann.id === editingAnnotationId;
+                      const inkHex = resolveInkHex(ann.color, ann.colorHex);
+                      const fontCss = FONT_CSS_MAP[ann.fontFamily ?? 'helvetica'];
+                      const scaledFontPx = Math.max(9, Math.round((ann.fontSize ?? 12) * zoom));
+
+                      const boxX =
+                        ann.type === 'line' || ann.type === 'arrow'
+                          ? Math.min(ann.x, ann.x2 ?? ann.x + 0.2)
+                          : ann.x;
+                      const boxY =
+                        ann.type === 'line' || ann.type === 'arrow'
+                          ? Math.min(ann.y, ann.y2 ?? ann.y)
+                          : ann.y;
+                      const boxW =
+                        ann.type === 'line' || ann.type === 'arrow'
+                          ? Math.max(0.03, Math.abs((ann.x2 ?? ann.x + 0.2) - ann.x))
+                          : ann.width ?? 0.24;
+                      const boxH =
+                        ann.type === 'line' || ann.type === 'arrow'
+                          ? Math.max(0.03, Math.abs((ann.y2 ?? ann.y) - ann.y))
+                          : ann.height ?? 0.035;
+
+                      return (
+                        <div
+                          key={ann.id}
+                          className={`adobe-ann-item ${
+                            isSelected ? 'adobe-ann-item--selected' : ''
+                          }`}
+                          style={{
+                            left: `${boxX * 100}%`,
+                            top: `${boxY * 100}%`,
+                            width: `${boxW * 100}%`,
+                            height:
+                              ann.type === 'text' || ann.type === 'text-edit'
+                                ? 'auto'
+                                : `${boxH * 100}%`,
+                            minHeight: `${boxH * 100}%`,
+                          }}
+                          onPointerDown={(e) => {
+                            if (isEditing) {
+                              e.stopPropagation();
+                              return;
+                            }
+                            startMoveOrResize(e, ann, 'move');
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            if (
+                              ann.type === 'text' ||
+                              ann.type === 'text-edit' ||
+                              ann.type === 'note'
+                            ) {
+                              setSelectedAnnotationId(ann.id);
+                              setEditingAnnotationId(ann.id);
+                            }
+                          }}
+                        >
+                          {/* Text & Existing Text-Edit */}
+                          {(ann.type === 'text' || ann.type === 'text-edit') && (
+                            <div
+                              className="adobe-ann-text-box"
+                              style={{
+                                backgroundColor:
+                                  ann.type === 'text-edit'
+                                    ? ann.coverColorHex ?? '#FFFFFF'
+                                    : 'transparent',
+                                color: inkHex,
+                                fontFamily: fontCss,
+                                fontSize: `${scaledFontPx}px`,
+                                fontWeight: ann.isBold ? 700 : 400,
+                                fontStyle: ann.isItalic ? 'italic' : 'normal',
+                              }}
+                            >
+                              {isEditing ? (
+                                <textarea
+                                  autoFocus
+                                  className="adobe-inline-textarea"
+                                  value={ann.text ?? ''}
+                                  aria-label={te.annotationTextAria}
+                                  rows={Math.max(1, (ann.text ?? '').split('\n').length)}
+                                  style={{
+                                    color: inkHex,
+                                    fontFamily: fontCss,
+                                    fontSize: `${scaledFontPx}px`,
+                                    fontWeight: ann.isBold ? 700 : 400,
+                                    fontStyle: ann.isItalic ? 'italic' : 'normal',
+                                  }}
+                                  onChange={(e) =>
+                                    updateAnnotationInPlace(ann.id, { text: e.target.value })
+                                  }
+                                  onBlur={() => setEditingAnnotationId(null)}
+                                />
+                              ) : (
+                                <span className="adobe-ann-text-render">
+                                  {ann.text || te.defaultDraftText}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {ann.type === 'highlight' && (
+                            <div
+                              className="adobe-ann-fill"
+                              aria-label={te.annotationHighlightAria}
+                              style={{
+                                backgroundColor: resolveHighlightRgba(
+                                  ann.highlightColor,
+                                  ann.opacity ?? 0.42
+                                ),
+                              }}
+                            />
+                          )}
+
+                          {ann.type === 'underline' && (
+                            <div
+                              className="adobe-ann-markup-line"
+                              style={{
+                                bottom: 0,
+                                borderBottom: `${Math.max(1.5, ann.strokeWidth ?? 2)}px solid ${inkHex}`,
+                              }}
+                            />
+                          )}
+
+                          {ann.type === 'strikethrough' && (
+                            <div
+                              className="adobe-ann-markup-line"
+                              style={{
+                                top: '50%',
+                                borderBottom: `${Math.max(1.5, ann.strokeWidth ?? 2)}px solid ${inkHex}`,
+                              }}
+                            />
+                          )}
+
+                          {ann.type === 'whiteout' && (
+                            <div
+                              className="adobe-ann-fill"
+                              style={{ backgroundColor: ann.coverColorHex ?? '#FFFFFF' }}
+                            />
+                          )}
+
+                          {ann.type === 'rect' && (
+                            <div
+                              className="adobe-ann-fill"
+                              style={{
+                                border: `${Math.max(1, ann.strokeWidth ?? 2)}px solid ${inkHex}`,
+                              }}
+                            />
+                          )}
+
+                          {ann.type === 'ellipse' && (
+                            <div
+                              className="adobe-ann-fill"
+                              style={{
+                                borderRadius: '50%',
+                                border: `${Math.max(1, ann.strokeWidth ?? 2)}px solid ${inkHex}`,
+                              }}
+                            />
+                          )}
+
+                          {ann.type === 'note' && (
+                            <div className="adobe-ann-note">
+                              {isEditing ? (
+                                <textarea
+                                  autoFocus
+                                  className="adobe-inline-textarea"
+                                  value={ann.text ?? ''}
+                                  rows={3}
+                                  onChange={(e) =>
+                                    updateAnnotationInPlace(ann.id, { text: e.target.value })
+                                  }
+                                  onBlur={() => setEditingAnnotationId(null)}
+                                />
+                              ) : (
+                                <span>{ann.text}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {ann.type === 'image' && ann.imageDataUrl && (
+                            <img
+                              src={ann.imageDataUrl}
+                              alt=""
+                              className="adobe-ann-img"
+                              draggable={false}
+                            />
+                          )}
+
+                          {ann.type === 'signature' &&
+                            (ann.imageDataUrl ? (
+                              <img
+                                src={ann.imageDataUrl}
+                                alt={te.toolSignature}
+                                className="adobe-ann-img"
+                                draggable={false}
+                              />
+                            ) : (
+                              <span
+                                className="adobe-ann-sig-typed"
+                                style={{
+                                  color: inkHex,
+                                  fontSize: `${Math.round((ann.fontSize ?? 22) * zoom)}px`,
+                                  borderBottomColor: inkHex,
+                                }}
+                              >
+                                {ann.text}
+                              </span>
+                            ))}
+
+                          {/* Selection Handles & Quick Floating Actions */}
+                          {isSelected && (
+                            <>
+                              <div
+                                className="adobe-ann-quickbar"
+                                onPointerDown={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="adobe-quick-btn"
+                                  title={te.duplicateSelectedButton}
+                                  aria-label={te.duplicateAnnotationAria}
+                                  onClick={() => handleDuplicateAnnotation(ann.id)}
+                                >
+                                  ⧉
+                                </button>
+                                <button
+                                  type="button"
+                                  className="adobe-quick-btn adobe-quick-btn--danger"
+                                  title={te.deleteSelectedButton}
+                                  aria-label={te.removeAnnotationAria}
+                                  onClick={() => handleDeleteAnnotation(ann.id)}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                              <div
+                                className="adobe-resize-handle"
+                                onPointerDown={(e) => startMoveOrResize(e, ann, 'resize')}
+                              />
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <p className="adobe-shortcuts-bar">{te.shortcutsHint}</p>
+            </div>
+
+            {/* Right Properties Inspector */}
+            <aside className="editor-inspector-panel" aria-label={te.inspectorAria}>
+              {/* Selected Object Inspector (priority when an object is selected) */}
+              {selectedAnnotation ? (
+                <div className="inspector-section">
+                  <div className="panel-header-row">
+                    <h3>{te.selectedItemTitle}</h3>
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => handleDuplicateAnnotation(selectedAnnotation.id)}
+                      >
+                        {te.duplicateSelectedButton}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon btn-icon--danger"
+                        aria-label={te.removeAnnotationAria}
+                        onClick={() => handleDeleteAnnotation(selectedAnnotation.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  {(selectedAnnotation.type === 'text' ||
+                    selectedAnnotation.type === 'text-edit' ||
+                    selectedAnnotation.type === 'note' ||
+                    (selectedAnnotation.type === 'signature' &&
+                      !selectedAnnotation.imageDataUrl)) && (
+                    <div className="control-block">
+                      <label htmlFor="sel-text-input" className="control-label">
+                        {te.draftTextLabel}
+                      </label>
+                      <textarea
+                        id="sel-text-input"
+                        rows={2}
+                        className="text-input"
+                        value={selectedAnnotation.text ?? ''}
+                        onChange={(e) =>
+                          updateAnnotationInPlace(selectedAnnotation.id, {
+                            text: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {(selectedAnnotation.type === 'text' ||
+                    selectedAnnotation.type === 'text-edit') && (
+                    <>
+                      <div className="control-block">
+                        <label htmlFor="sel-font-family" className="control-label">
+                          {te.fontFamilyLabel}
+                        </label>
+                        <select
+                          id="sel-font-family"
+                          className="text-input"
+                          value={selectedAnnotation.fontFamily ?? 'helvetica'}
+                          onChange={(e) =>
+                            updateAnnotationInPlace(
+                              selectedAnnotation.id,
+                              { fontFamily: e.target.value as PdfFontFamily },
+                              true
+                            )
+                          }
+                        >
+                          <option value="helvetica">Helvetica / Sans</option>
+                          <option value="times">Times Roman / Serif</option>
+                          <option value="courier">Courier / Monospace</option>
+                        </select>
+                      </div>
+
+                      <div className="control-block">
+                        <label htmlFor="sel-font-size" className="control-label">
+                          {fmt(te.fontSizeLabel, { size: selectedAnnotation.fontSize ?? 12 })}
+                        </label>
+                        <input
+                          id="sel-font-size"
+                          type="range"
+                          min={7}
+                          max={42}
+                          value={selectedAnnotation.fontSize ?? 12}
+                          onChange={(e) =>
+                            updateAnnotationInPlace(selectedAnnotation.id, {
+                              fontSize: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div className="adobe-style-toggle-row">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            selectedAnnotation.isBold ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() =>
+                            updateAnnotationInPlace(
+                              selectedAnnotation.id,
+                              { isBold: !selectedAnnotation.isBold },
+                              true
+                            )
+                          }
+                        >
+                          <strong>B</strong> {te.boldLabel}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            selectedAnnotation.isItalic ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() =>
+                            updateAnnotationInPlace(
+                              selectedAnnotation.id,
+                              { isItalic: !selectedAnnotation.isItalic },
+                              true
+                            )
+                          }
+                        >
+                          <em>I</em> {te.italicLabel}
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {(selectedAnnotation.type === 'text' ||
+                    selectedAnnotation.type === 'text-edit' ||
+                    selectedAnnotation.type === 'underline' ||
+                    selectedAnnotation.type === 'strikethrough' ||
+                    selectedAnnotation.type === 'draw' ||
+                    selectedAnnotation.type === 'rect' ||
+                    selectedAnnotation.type === 'ellipse' ||
+                    selectedAnnotation.type === 'line' ||
+                    selectedAnnotation.type === 'arrow' ||
+                    (selectedAnnotation.type === 'signature' &&
+                      !selectedAnnotation.imageDataUrl)) && (
+                    <div className="control-block">
+                      <span className="control-label">{te.textInkColorLabel}</span>
+                      <div className="swatch-row" role="radiogroup" aria-label={te.textInkColorAria}>
+                        {INK_SWATCHES.map((sw) => (
+                          <button
+                            key={sw.id}
+                            type="button"
+                            className={`swatch-btn swatch-btn--${sw.id} ${
+                              (selectedAnnotation.color ?? 'ink') === sw.id
+                                ? 'swatch-btn--active'
+                                : ''
+                            }`}
+                            onClick={() =>
+                              updateAnnotationInPlace(
+                                selectedAnnotation.id,
+                                { color: sw.id, colorHex: sw.hex },
+                                true
+                              )
+                            }
+                            aria-label={te.inkColors[sw.id]}
+                            title={te.inkColors[sw.id]}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(selectedAnnotation.type === 'whiteout' ||
+                    selectedAnnotation.type === 'text-edit') && (
+                    <div className="control-block">
+                      <span className="control-label">{te.coverColorLabel}</span>
+                      <div className="adobe-style-toggle-row">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            (selectedAnnotation.coverColorHex ?? '#FFFFFF') === '#FFFFFF'
+                              ? 'adobe-tool-btn--active'
+                              : ''
+                          }`}
+                          onClick={() =>
+                            updateAnnotationInPlace(
+                              selectedAnnotation.id,
+                              { coverColorHex: '#FFFFFF' },
+                              true
+                            )
+                          }
+                        >
+                          {te.coverWhite}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            selectedAnnotation.coverColorHex === '#111111'
+                              ? 'adobe-tool-btn--active'
+                              : ''
+                          }`}
+                          onClick={() =>
+                            updateAnnotationInPlace(
+                              selectedAnnotation.id,
+                              { coverColorHex: '#111111' },
+                              true
+                            )
+                          }
+                        >
+                          {te.coverBlack}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Tool-specific Inspector */
+                <div className="inspector-section">
+                  {tool === 'select' && (
+                    <>
+                      <h3>{te.selectModeTitle}</h3>
+                      <p className="control-help">{te.selectModeHelp}</p>
+                    </>
+                  )}
+
+                  {tool === 'edit-text' && (
+                    <>
+                      <h3>{te.editTextToolTitle}</h3>
+                      <p className="control-help">{te.editTextToolHelp}</p>
+                      <p className="mono-badge">
+                        {editableTextItems.length > 0
+                          ? fmt(te.editTextCountLabel, { count: editableTextItems.length })
+                          : te.editTextNoItems}
+                      </p>
+                    </>
+                  )}
+
+                  {tool === 'text' && (
+                    <>
+                      <h3>{te.toolText}</h3>
+                      <div className="control-block">
+                        <label htmlFor="draft-text" className="control-label">
+                          {te.draftTextLabel}
+                        </label>
+                        <input
+                          id="draft-text"
+                          type="text"
+                          className="text-input"
+                          value={draftText}
+                          onChange={(e) => setDraftText(e.target.value)}
+                        />
+                      </div>
+                      <div className="control-block">
+                        <label htmlFor="draft-font-family" className="control-label">
+                          {te.fontFamilyLabel}
+                        </label>
+                        <select
+                          id="draft-font-family"
+                          className="text-input"
+                          value={draftFontFamily}
+                          onChange={(e) => setDraftFontFamily(e.target.value as PdfFontFamily)}
+                        >
+                          <option value="helvetica">Helvetica / Sans</option>
+                          <option value="times">Times Roman / Serif</option>
+                          <option value="courier">Courier / Monospace</option>
+                        </select>
+                      </div>
+                      <div className="control-block">
+                        <label htmlFor="draft-size" className="control-label">
+                          {fmt(te.fontSizeLabel, { size: draftFontSize })}
+                        </label>
+                        <input
+                          id="draft-size"
+                          type="range"
+                          min={8}
+                          max={36}
+                          value={draftFontSize}
+                          onChange={(e) => setDraftFontSize(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="adobe-style-toggle-row">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            draftBold ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() => setDraftBold((v) => !v)}
+                        >
+                          <strong>B</strong> {te.boldLabel}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            draftItalic ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() => setDraftItalic((v) => !v)}
+                        >
+                          <em>I</em> {te.italicLabel}
+                        </button>
+                      </div>
+                      <div className="control-block">
+                        <span className="control-label">{te.textInkColorLabel}</span>
+                        <div className="swatch-row" role="radiogroup" aria-label={te.textInkColorAria}>
+                          {INK_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`swatch-btn swatch-btn--${sw.id} ${
+                                draftTextColor === sw.id ? 'swatch-btn--active' : ''
+                              }`}
+                              onClick={() => setDraftTextColor(sw.id)}
+                              aria-label={te.inkColors[sw.id]}
+                              title={te.inkColors[sw.id]}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <p className="control-help">{te.textToolHelp}</p>
+                    </>
+                  )}
+
+                  {tool === 'highlight' && (
+                    <>
+                      <h3>{te.toolHighlight}</h3>
+                      <div className="control-block">
+                        <span className="control-label">{te.highlightColorLabel}</span>
+                        <div className="swatch-row" role="radiogroup" aria-label={te.highlightColorAria}>
+                          {HIGHLIGHT_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`swatch-btn swatch-btn--hl-${sw.id} ${
+                                draftHighlightColor === sw.id ? 'swatch-btn--active' : ''
+                              }`}
+                              onClick={() => setDraftHighlightColor(sw.id)}
+                              aria-label={te.highlightColors[sw.id]}
+                              title={te.highlightColors[sw.id]}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <div className="control-block">
+                        <label htmlFor="hl-opacity" className="control-label">
+                          {fmt(te.opacityLabel, { percent: Math.round(draftHighlightOpacity * 100) })}
+                        </label>
+                        <input
+                          id="hl-opacity"
+                          type="range"
+                          min={20}
+                          max={70}
+                          value={Math.round(draftHighlightOpacity * 100)}
+                          onChange={(e) => setDraftHighlightOpacity(Number(e.target.value) / 100)}
+                        />
+                      </div>
+                      <p className="control-help">{te.highlightToolHelp}</p>
+                    </>
+                  )}
+
+                  {(tool === 'underline' ||
+                    tool === 'strikethrough' ||
+                    tool === 'draw' ||
+                    tool === 'rect' ||
+                    tool === 'ellipse' ||
+                    tool === 'line' ||
+                    tool === 'arrow') && (
+                    <>
+                      <h3>{toolButtons.find((b) => b.id === tool)?.label}</h3>
+                      <div className="control-block">
+                        <label htmlFor="stroke-w" className="control-label">
+                          {fmt(te.strokeWidthLabel, { size: draftStrokeWidth })}
+                        </label>
+                        <input
+                          id="stroke-w"
+                          type="range"
+                          min={1}
+                          max={8}
+                          value={draftStrokeWidth}
+                          onChange={(e) => setDraftStrokeWidth(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="control-block">
+                        <span className="control-label">{te.textInkColorLabel}</span>
+                        <div className="swatch-row" role="radiogroup" aria-label={te.textInkColorAria}>
+                          {INK_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`swatch-btn swatch-btn--${sw.id} ${
+                                draftTextColor === sw.id ? 'swatch-btn--active' : ''
+                              }`}
+                              onClick={() => setDraftTextColor(sw.id)}
+                              aria-label={te.inkColors[sw.id]}
+                              title={te.inkColors[sw.id]}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <p className="control-help">
+                        {tool === 'draw'
+                          ? te.drawToolHelp
+                          : tool === 'underline' || tool === 'strikethrough'
+                          ? te.highlightToolHelp
+                          : te.shapeToolHelp}
+                      </p>
+                    </>
+                  )}
+
+                  {tool === 'whiteout' && (
+                    <>
+                      <h3>{te.toolWhiteout}</h3>
+                      <div className="control-block">
+                        <span className="control-label">{te.coverColorLabel}</span>
+                        <div className="adobe-style-toggle-row">
+                          <button
+                            type="button"
+                            className={`btn-secondary btn-sm ${
+                              draftCoverHex === '#FFFFFF' ? 'adobe-tool-btn--active' : ''
+                            }`}
+                            onClick={() => setDraftCoverHex('#FFFFFF')}
+                          >
+                            {te.coverWhite}
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn-secondary btn-sm ${
+                              draftCoverHex === '#111111' ? 'adobe-tool-btn--active' : ''
+                            }`}
+                            onClick={() => setDraftCoverHex('#111111')}
+                          >
+                            {te.coverBlack}
+                          </button>
+                        </div>
+                      </div>
+                      <p className="control-help">{te.whiteoutToolHelp}</p>
+                    </>
+                  )}
+
+                  {tool === 'note' && (
+                    <>
+                      <h3>{te.toolNote}</h3>
+                      <div className="control-block">
+                        <label htmlFor="draft-note" className="control-label">
+                          {te.draftTextLabel}
+                        </label>
+                        <textarea
+                          id="draft-note"
+                          rows={3}
+                          className="text-input"
+                          placeholder={te.notePlaceholder}
+                          value={draftNoteText}
+                          onChange={(e) => setDraftNoteText(e.target.value)}
+                        />
+                      </div>
+                      <p className="control-help">{te.noteToolHelp}</p>
+                    </>
+                  )}
+
+                  {tool === 'image' && (
+                    <>
+                      <h3>{te.toolImage}</h3>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        {te.pickImageButton}
+                      </button>
+                      {draftImageDataUrl && (
+                        <img
+                          src={draftImageDataUrl}
+                          alt={te.toolImage}
+                          className="adobe-stamp-preview"
+                        />
+                      )}
+                      <p className="control-help">{te.imageToolHelp}</p>
+                    </>
+                  )}
+
+                  {tool === 'signature' && (
+                    <>
+                      <h3>{te.toolSignature}</h3>
+                      <div className="adobe-style-toggle-row">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            draftSignatureTab === 'draw' ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() => setDraftSignatureTab('draw')}
+                        >
+                          {te.signatureDrawTab}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${
+                            draftSignatureTab === 'type' ? 'adobe-tool-btn--active' : ''
+                          }`}
+                          onClick={() => setDraftSignatureTab('type')}
+                        >
+                          {te.signatureTypeTab}
+                        </button>
+                      </div>
+
+                      <div className="control-block">
+                        <span className="control-label">{te.signatureInkColorLabel}</span>
+                        <div className="swatch-row" role="radiogroup" aria-label={te.signatureInkColorAria}>
+                          {INK_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`swatch-btn swatch-btn--${sw.id} ${
+                                draftSignatureColor === sw.id ? 'swatch-btn--active' : ''
+                              }`}
+                              onClick={() => setDraftSignatureColor(sw.id)}
+                              aria-label={te.inkColors[sw.id]}
+                              title={te.inkColors[sw.id]}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      {draftSignatureTab === 'draw' ? (
+                        <div className="control-block">
+                          <canvas
+                            ref={sigCanvasRef}
+                            width={240}
+                            height={100}
+                            className="adobe-sig-pad"
+                            onPointerDown={handleSigPointerDown}
+                            onPointerMove={handleSigPointerMove}
+                            onPointerUp={handleSigPointerUp}
+                            onPointerLeave={handleSigPointerUp}
+                          />
+                          <div className="panel-header-row">
+                            <span className="control-help">
+                              {drawnSignatureUrl ? te.signatureUseDrawn : te.signaturePadHint}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={handleClearSigPad}
+                            >
+                              {te.signatureClearPad}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="control-block">
+                          <label htmlFor="draft-signature" className="control-label">
+                            {te.signatureNameLabel}
+                          </label>
+                          <input
+                            id="draft-signature"
+                            type="text"
+                            className="text-input"
+                            placeholder="Nama Anda"
+                            value={draftSignature}
+                            onChange={(e) => setDraftSignature(e.target.value)}
+                          />
+                        </div>
+                      )}
+                      <p className="control-help">{te.signatureToolHelp}</p>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="inspector-export-box">
+                {isExporting && (
+                  <GeneralLoader
+                    variant="inline"
+                    title={te.exportingTitle}
+                    subtitle={te.exportingSubtitle}
+                    motionPaused={motionPaused}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="btn-primary btn-block"
+                  onClick={() => void handleExport()}
+                  disabled={isExporting}
+                >
+                  {isExporting ? te.exportingButton : te.exportButton}
+                </button>
+
+                {exportedArtifact && exportUrl && (
+                  <div className="result-summary-card">
+                    <strong>{te.readyTitle}</strong>
+                    <span className="meta-pill">
+                      {exportedArtifact.fileName} ({formatBytes(exportedArtifact.sizeBytes)})
+                    </span>
+                    <a
+                      href={exportUrl}
+                      download={exportedArtifact.fileName}
+                      className="btn-primary btn-block"
+                    >
+                      {te.downloadEditedButton}
+                    </a>
+                  </div>
+                )}
+
+                <PrivacyNotice
+                  variant="local"
+                  onNavigate={onNavigate}
+                  className="workflow-privacy-notice"
+                />
+                {(pages.length > 0 || exportedArtifact !== null) && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm btn-block"
+                    onClick={handlePurgeNow}
+                  >
+                    {t.privacy.deleteDataNow}
+                  </button>
+                )}
+              </div>
+            </aside>
+          </div>
+        </>
       )}
     </section>
   );

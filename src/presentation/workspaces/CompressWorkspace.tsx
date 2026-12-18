@@ -488,9 +488,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
 
     try {
       let sample: DocumentInput;
-      if (mode === 'pdf') {
-        sample = await container.createSamplePdfUseCase.execute();
-      } else if (mode === 'image') {
+      if (mode === 'image') {
         sample = await createSampleImageInput();
       } else if (mode === 'word') {
         sample = await container.wordToolsUseCase.createSampleDocx();
@@ -1237,13 +1235,15 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                 >
                   {t.common.chooseFile}
                 </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleLoadSample()}
-                >
-                  {meta.sampleLabel}
-                </button>
+                {mode !== 'pdf' && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void handleLoadSample()}
+                  >
+                    {meta.sampleLabel}
+                  </button>
+                )}
               </div>
             </div>
           )}

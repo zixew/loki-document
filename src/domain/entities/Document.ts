@@ -255,7 +255,37 @@ export interface PdfPageItem {
   label: string;
 }
 
-export type PdfAnnotationType = 'text' | 'highlight' | 'signature';
+export type PdfFontFamily = 'helvetica' | 'times' | 'courier';
+
+export type PdfAnnotationType =
+  | 'text'
+  | 'text-edit'
+  | 'highlight'
+  | 'underline'
+  | 'strikethrough'
+  | 'draw'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'whiteout'
+  | 'note'
+  | 'image'
+  | 'signature';
+
+export interface PdfEditableTextItem {
+  id: string;
+  /** Normalized 0..1 bounding box from top-left */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  fontSize: number;
+  fontFamily: PdfFontFamily;
+  isBold: boolean;
+  isItalic: boolean;
+}
 
 export interface PdfAnnotation {
   id: string;
@@ -266,11 +296,29 @@ export interface PdfAnnotation {
   y: number;
   width?: number;
   height?: number;
+  /** Normalized 0..1 end coordinates for line/arrow */
+  x2?: number;
+  y2?: number;
+  /** Normalized 0..1 points for freehand draw */
+  points?: Array<{ x: number; y: number }>;
   text?: string;
+  /** Normalized 0..1 bounding box of original PDF text to cover on export */
+  originalRect?: { x: number; y: number; width: number; height: number };
+  /** Hex fill used to cover original text or whiteout/redact (e.g. '#FFFFFF' or '#111111') */
+  coverColorHex?: string;
   fontSize?: number;
+  fontFamily?: PdfFontFamily;
+  isBold?: boolean;
+  isItalic?: boolean;
   color?: AnnotationColor;
+  /** Optional custom hex color (e.g. '#111111', '#D92D20') */
+  colorHex?: string;
   highlightColor?: HighlightColor;
+  strokeWidth?: number;
+  fillColorHex?: string;
   opacity?: number;
+  /** Data URL (image/png or image/jpeg) for image stamps or hand-drawn signatures */
+  imageDataUrl?: string;
 }
 
 export interface SplitRange {

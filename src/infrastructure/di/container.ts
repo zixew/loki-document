@@ -1,7 +1,6 @@
 import { PageRangeParser } from '@/application/services/PageRangeParser';
 import { CompressFilesUseCase } from '@/application/use-cases/CompressFilesUseCase';
 import { ConvertDocumentUseCase } from '@/application/use-cases/ConvertDocumentUseCase';
-import { CreateSamplePdfUseCase } from '@/application/use-cases/CreateSamplePdfUseCase';
 import { EditPdfUseCase } from '@/application/use-cases/EditPdfUseCase';
 import { MergePdfUseCase } from '@/application/use-cases/MergePdfUseCase';
 import { SplitPdfUseCase } from '@/application/use-cases/SplitPdfUseCase';
@@ -48,7 +47,6 @@ export const container = {
   editPdfUseCase: new EditPdfUseCase(pdfEngine),
   mergePdfUseCase: new MergePdfUseCase(pdfEngine),
   splitPdfUseCase: new SplitPdfUseCase(pdfEngine, archiveEngine, pageRangeParser),
-  createSamplePdfUseCase: new CreateSamplePdfUseCase(pdfEngine),
   submitSupportTicketUseCase: new SubmitSupportTicketUseCase(supportGateway),
   trackSupportTicketUseCase: new TrackSupportTicketUseCase(supportGateway),
   fetchYouTubeMetadataUseCase: new FetchYouTubeMetadataUseCase(youtubeGateway),

@@ -203,30 +203,6 @@ export const PdfToTextWorkspace: React.FC<PdfToTextWorkspaceProps> = ({
     }
   };
 
-  const handleLoadSamplePdf = async () => {
-    setIsLoadingFile(true);
-    setErrorMessage('');
-    setDataClearedNotice(false);
-    clearResultAndPreview();
-
-    try {
-      const sample = await container.createSamplePdfUseCase.execute();
-      if (isMountedRef.current) {
-        setSourcePdf(sample);
-      }
-    } catch (err) {
-      if (isMountedRef.current) {
-        setErrorMessage(
-          err instanceof Error ? err.message : t.common.createSampleFailed
-        );
-      }
-    } finally {
-      if (isMountedRef.current) {
-        setIsLoadingFile(false);
-      }
-    }
-  };
-
   const handleExecute = async () => {
     if (!sourcePdf) {
       return;
@@ -573,13 +549,6 @@ export const PdfToTextWorkspace: React.FC<PdfToTextWorkspaceProps> = ({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   {tp.pickButton}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleLoadSamplePdf()}
-                >
-                  {tp.sampleButton}
                 </button>
               </div>
             </div>

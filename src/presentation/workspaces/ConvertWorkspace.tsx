@@ -44,7 +44,6 @@ interface ConvertToolConfig {
   allowMultiple: boolean;
   acceptedExts: ReadonlySet<string>;
   acceptedMimePrefixes: readonly string[];
-  supportsSamplePdf: boolean;
 }
 
 const PDF_EXTS = new Set(['pdf']);
@@ -59,7 +58,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    supportsSamplePdf: true,
   },
   'pdf-to-xlsx': {
     ext: '.xlsx',
@@ -68,7 +66,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    supportsSamplePdf: true,
   },
   'pdf-to-png': {
     ext: '.png / .zip',
@@ -77,7 +74,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    supportsSamplePdf: true,
   },
   'pdf-to-jpg': {
     ext: '.jpg / .zip',
@@ -86,7 +82,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    supportsSamplePdf: true,
   },
   'pdf-to-webp': {
     ext: '.webp / .zip',
@@ -95,7 +90,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    supportsSamplePdf: true,
   },
   'images-to-pdf': {
     ext: '.pdf',
@@ -104,7 +98,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
     allowMultiple: true,
     acceptedExts: IMAGE_EXTS,
     acceptedMimePrefixes: ['image/png', 'image/jpeg', 'image/webp'],
-    supportsSamplePdf: false,
   },
   'text-to-pdf': {
     ext: '.pdf',
@@ -119,7 +112,6 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
       'application/rtf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     ],
-    supportsSamplePdf: false,
   },
 };
 
@@ -248,27 +240,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : t.common.readFileFailed
-      );
-      setPhase('error');
-    }
-  };
-
-  const handleCreateSamplePdf = async () => {
-    if (!toolConfig.supportsSamplePdf) {
-      return;
-    }
-    setPhase('loading');
-    setErrorMessage('');
-    setDataClearedNotice(false);
-    clearOutput();
-
-    try {
-      const sampleDoc = await container.createSamplePdfUseCase.execute('laporan');
-      setInputs([sampleDoc]);
-      setPhase('ready');
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : t.common.createSampleFailed
       );
       setPhase('error');
     }
@@ -644,15 +615,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 >
                   {t.common.chooseFile}
                 </button>
-                {toolConfig.supportsSamplePdf && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => void handleCreateSamplePdf()}
-                  >
-                    {t.common.createSamplePdf}
-                  </button>
-                )}
               </div>
             </div>
           )}
