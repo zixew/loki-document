@@ -378,7 +378,10 @@ describe('Regression & Edge Cases', () => {
       vi.spyOn(container.editPdfUseCase, 'renderPagePreview').mockResolvedValue(
         'data:image/png;base64,iVBORw0KGgo='
       );
-      vi.spyOn(container.editPdfUseCase, 'extractPageEditableText').mockResolvedValue([]);
+      vi.spyOn(container.editPdfUseCase, 'extractPageEditableElements').mockResolvedValue({
+        textItems: [],
+        imageItems: [],
+      });
 
       render(React.createElement(PdfEditorWorkspace));
       expect(screen.queryByRole('button', { name: /Buat PDF Contoh/i })).toBeNull();

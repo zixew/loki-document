@@ -3806,3 +3806,264 @@
   background-color: var(--highlight-rose);
   border-color: var(--highlight-rose-border);
 }
+
+/* ─── Full-App UI/UX, Responsive, Padding & Dark-Mode Polish ─────────────── */
+.app-main {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.app-main::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.app-main::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-main::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Remove default link underline on all button-styled anchors */
+a.icon-btn,
+a.tool-page-back,
+a.btn-primary,
+a.btn-secondary,
+a.btn-ghost {
+  text-decoration: none;
+}
+
+.tool-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.tool-page-back:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-chip);
+}
+
+/* Uniform accessible form inputs, selects, and checkboxes */
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-vermilion);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.select-input,
+.text-input,
+.target-size-number {
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+/* Uniform category & tool card grid heights without awkward 2-line truncation */
+.category-grid,
+.tool-grid,
+.dashboard-grid {
+  align-items: stretch;
+}
+
+.category-card-desc,
+.tool-card-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Align privacy notice width cleanly with single-column workspace cards */
+.workflow-privacy-notice,
+.workspace-panel > .privacy-notice {
+  width: 100%;
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+/* Prevent 3D stage paper title from clipping mid-word */
+.paper-sheet--front .sheet-title-line {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  font-size: 11px;
+  max-width: 100%;
+}
+
+/* Result action rows: align primary & secondary button heights */
+.result-actions,
+.workflow-result-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.result-actions .btn-primary,
+.result-actions .btn-secondary,
+.workflow-result-actions .btn-primary,
+.workflow-result-actions .btn-secondary {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Support page chip sizing & high-contrast Track button */
+.support-chip {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.support-track-form {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.support-track-form .text-input {
+  min-height: 42px;
+}
+
+.support-track-form .btn-primary,
+.support-track-form .btn-secondary {
+  min-height: 42px;
+  background-color: var(--cta-primary-bg);
+  color: var(--cta-primary-ink);
+  border-color: var(--cta-primary-bg);
+}
+
+/* Privacy page bullet list visibility */
+.privacy-card ul,
+.privacy-list {
+  list-style: disc;
+  padding-left: 20px;
+}
+
+/* Existing PDF element hover delete button in PDF Editor */
+.adobe-existing-del-btn {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--bg-surface);
+  background-color: var(--status-error);
+  color: var(--accent-ink);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+  z-index: 6;
+}
+
+.adobe-existing-text-box:hover .adobe-existing-del-btn,
+.adobe-existing-text-box--visible .adobe-existing-del-btn {
+  opacity: 1;
+}
+
+.adobe-existing-del-btn:hover {
+  transform: scale(1.12);
+}
+
+.adobe-existing-img-box:hover {
+  border-color: var(--status-error);
+  background-color: var(--status-error-bg);
+  opacity: 0.45;
+}
+
+/* Mobile Responsive Polish (<= 640px) */
+@media (max-width: 640px) {
+  .app-header {
+    padding: 8px 12px;
+  }
+
+  .app-header-inner {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .lang-switcher button,
+  [aria-label*="bahasa"] button,
+  [aria-label*="language"] button {
+    min-height: 40px;
+    min-width: 40px;
+    padding: 6px 10px;
+  }
+
+  .tool-page-back {
+    min-height: 44px;
+  }
+
+  /* Fix ALL mobile segmented control horizontal overflows */
+  .segmented {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .segmented > button,
+  .segmented-btn {
+    flex: 1 1 calc(33.333% - 6px);
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .workflow-upload-pill {
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+    gap: 4px 8px;
+    max-width: 100%;
+  }
+
+  .app-footer {
+    padding-inline: 16px;
+  }
+
+  .target-size-input-row .target-size-number,
+  .target-size-input-row button {
+    min-height: 44px;
+    height: 44px;
+  }
+
+  .select-input,
+  .text-input,
+  .youtube-url-input {
+    min-height: 44px;
+  }
+}

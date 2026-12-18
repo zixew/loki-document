@@ -111,10 +111,14 @@ export class HttpSupportGateway implements ISupportGateway {
         typeof parsed.code === 'string'
           ? parsed.code
           : `HTTP_${response.status}`;
-      const message =
+      const rawMsg =
         typeof parsed.error === 'string' && parsed.error.trim()
-          ? parsed.error
-          : `Gagal melacak tiket ${ticketId} (HTTP ${response.status}).`;
+          ? parsed.error.trim()
+          : '';
+      const message =
+        response.status === 404 || /ticket not found/i.test(rawMsg)
+          ? `Tiket ${ticketId} tidak ditemukan. Periksa kembali ID tiket Anda.`
+          : rawMsg || `Gagal melacak tiket ${ticketId} (HTTP ${response.status}).`;
       throw new DomainError(code, message);
     }
 

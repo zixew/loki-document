@@ -475,7 +475,31 @@ export function normalizePathname(rawPathname: string): string {
   return withoutTrailingSlash || '/';
 }
 
+const ROUTE_ALIASES: Record<string, RoutePath> = {
+  '/pdf-ke-word': '/pdf-to-word',
+  '/alat/pdf-ke-word': '/pdf-to-word',
+  '/pdf-ke-excel': '/pdf-to-excel',
+  '/pdf-ke-png': '/pdf-to-png',
+  '/pdf-ke-jpg': '/pdf-to-jpg',
+  '/pdf-ke-webp': '/pdf-to-webp',
+  '/gambar-ke-pdf': '/images-to-pdf',
+  '/teks-ke-pdf': '/text-to-pdf',
+  '/word-ke-pdf': '/text-to-pdf',
+  '/word-ke-teks': '/word-to-text',
+  '/teks-ke-word': '/text-to-word',
+  '/csv-ke-excel': '/csv-to-excel',
+  '/excel-ke-pdf': '/excel-to-pdf',
+  '/excel-ke-csv': '/excel-to-csv',
+  '/gambar-ke-png': '/konversi-gambar',
+  '/video-ke-mp3': '/video-ke-audio',
+  '/merge-pdf': '/gabung-pdf',
+  '/split-pdf': '/pisah-pdf',
+  '/alat/edit-pdf': '/editor-pdf',
+  '/edit-pdf': '/editor-pdf',
+};
+
 export function resolveRoute(pathname: string): RouteDefinition {
   const normalized = normalizePathname(pathname);
-  return ROUTE_BY_PATH.get(normalized) ?? DEFAULT_ROUTE;
+  const aliased = ROUTE_ALIASES[normalized] ?? normalized;
+  return ROUTE_BY_PATH.get(aliased) ?? DEFAULT_ROUTE;
 }

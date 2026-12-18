@@ -2,6 +2,8 @@ import type {
   OutputArtifact,
   PageLayoutData,
   PdfAnnotation,
+  PdfEditableImageItem,
+  PdfEditablePageElements,
   PdfEditableTextItem,
   PdfFontFamily,
   PdfPageItem,
@@ -79,6 +81,43 @@ export class EditPdfUseCase {
     maxWidth = 960
   ): Promise<string> {
     return this.pdfEngine.renderPageThumbnail(sourceBytes, sourcePageIndex, maxWidth);
+  }
+
+  public async extractPageEditableElements(
+    sourceBytes: Uint8Array,
+    sourcePageIndex: number
+  ): Promise<PdfEditablePageElements> {
+    const textItems = await this.extractPageEditableText(sourceBytes, sourcePageIndex);
+    const layouts = this.layoutCache.get(sourceBytes);
+    const page = layouts?.[sourcePageIndex];
+    if (!page || !page.embeddedImages || page.embeddedImages.length === 0) {
+      return { textItems, imageItems: [] };
+    }
+
+    const pageW = Math.max(1, page.pageWidth || 595);
+    const pageH = Math.max(1, page.pageHeight || 842);
+
+    const bytesToPngDataUrl = (bytes: Uint8Array): string => {
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      return `data:image/png;base64,${btoa(binary)}`;
+    };
+
+    const imageItems: PdfEditableImageItem[] = page.embeddedImages
+      .filter((img) => img.pngBytes && img.pngBytes.byteLength > 0)
+      .map((img, idx) => ({
+        id: `eimg-${sourcePageIndex}-${idx}`,
+        x: Math.max(0, Math.min(0.98, img.x / pageW)),
+        y: Math.max(0, Math.min(0.98, img.y / pageH)),
+        width: Math.max(0.02, Math.min(1 - img.x / pageW, img.width / pageW)),
+        height: Math.max(0.02, Math.min(1 - img.y / pageH, img.height / pageH)),
+        imageDataUrl: bytesToPngDataUrl(img.pngBytes),
+      }));
+
+    return { textItems, imageItems };
   }
 
   public async extractPageEditableText(

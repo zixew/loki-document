@@ -287,6 +287,21 @@ export interface PdfEditableTextItem {
   isItalic: boolean;
 }
 
+export interface PdfEditableImageItem {
+  id: string;
+  /** Normalized 0..1 bounding box from top-left */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  imageDataUrl: string;
+}
+
+export interface PdfEditablePageElements {
+  textItems: PdfEditableTextItem[];
+  imageItems: PdfEditableImageItem[];
+}
+
 export interface PdfAnnotation {
   id: string;
   pageId: string;

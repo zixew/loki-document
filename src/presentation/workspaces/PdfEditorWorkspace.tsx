@@ -4,6 +4,7 @@ import type {
   HighlightColor,
   PdfAnnotation,
   PdfAnnotationType,
+  PdfEditableImageItem,
   PdfEditableTextItem,
   PdfFontFamily,
   PdfPageItem,
@@ -119,6 +120,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [activePreviewUrl, setActivePreviewUrl] = useState<string | null>(null);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [editableTextItems, setEditableTextItems] = useState<PdfEditableTextItem[]>([]);
+  const [editableImageItems, setEditableImageItems] = useState<PdfEditableImageItem[]>([]);
 
   const [annotations, setAnnotations] = useState<PdfAnnotation[]>([]);
   const [undoStack, setUndoStack] = useState<PdfAnnotation[][]>([]);
@@ -170,6 +172,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setSelectedPageId(null);
     setActivePreviewUrl(null);
     setEditableTextItems([]);
+    setEditableImageItems([]);
     setAnnotations([]);
     setUndoStack([]);
     setRedoStack([]);
@@ -254,7 +257,26 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const handleDeleteAnnotation = useCallback(
     (id: string) => {
-      commitAnnotations(annotations.filter((a) => a.id !== id));
+      const target = annotations.find((a) => a.id === id);
+      if (target && target.type === 'text-edit' && target.originalRect && (target.text ?? '').trim().length > 0) {
+        // Erasing an edited existing PDF text permanently whiteouts the original text instead of restoring it
+        const erasedCover: PdfAnnotation = {
+          id: `ann-erase-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          pageId: target.pageId,
+          type: 'whiteout',
+          x: target.originalRect.x,
+          y: target.originalRect.y,
+          width: target.originalRect.width,
+          height: target.originalRect.height,
+          coverColorHex: target.coverColorHex ?? '#FFFFFF',
+          opacity: 1,
+        };
+        commitAnnotations(
+          annotations.map((a) => (a.id === id ? erasedCover : a))
+        );
+      } else {
+        commitAnnotations(annotations.filter((a) => a.id !== id));
+      }
       if (selectedAnnotationId === id) {
         setSelectedAnnotationId(null);
       }
@@ -298,35 +320,39 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       if (!sourceBytes || !selectedPage) {
         setActivePreviewUrl(null);
         setEditableTextItems([]);
+        setEditableImageItems([]);
         return;
       }
       if (selectedPage.sourcePageIndex === null) {
         setActivePreviewUrl(null);
         setEditableTextItems([]);
+        setEditableImageItems([]);
         return;
       }
 
       setIsPreviewLoading(true);
       try {
-        const [url, textItems] = await Promise.all([
+        const [url, elements] = await Promise.all([
           container.editPdfUseCase.renderPagePreview(
             sourceBytes,
             selectedPage.sourcePageIndex,
             960
           ),
-          container.editPdfUseCase.extractPageEditableText(
+          container.editPdfUseCase.extractPageEditableElements(
             sourceBytes,
             selectedPage.sourcePageIndex
           ),
         ]);
         if (!cancelled) {
           setActivePreviewUrl(url);
-          setEditableTextItems(textItems);
+          setEditableTextItems(elements.textItems);
+          setEditableImageItems(elements.imageItems);
         }
       } catch {
         if (!cancelled) {
           setActivePreviewUrl(selectedPage.thumbnailDataUrl);
           setEditableTextItems([]);
+          setEditableImageItems([]);
         }
       } finally {
         if (!cancelled) {
@@ -533,13 +559,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   // Start editing an existing PDF text block inline (Adobe Edit PDF behavior)
   const handleStartEditExistingText = (item: PdfEditableTextItem) => {
     if (!selectedPage) return;
-    // Check if already edited
     const existing = pageAnnotations.find(
       (a) =>
         a.type === 'text-edit' &&
         a.originalRect &&
-        Math.abs(a.originalRect.x - item.x) < 0.005 &&
-        Math.abs(a.originalRect.y - item.y) < 0.005
+        Math.abs(a.originalRect.x - item.x) < 0.01 &&
+        Math.abs(a.originalRect.y - item.y) < 0.02
     );
     if (existing) {
       setSelectedAnnotationId(existing.id);
@@ -547,23 +572,26 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       return;
     }
 
-    const padY = Math.max(0.004, item.height * 0.2);
+    const padX = 0.005;
+    const padY = Math.max(0.006, item.height * 0.35);
+    const coverX = Math.max(0, item.x - padX);
     const coverY = Math.max(0, item.y - padY);
-    const coverH = Math.min(0.3, item.height + padY * 1.6);
-    const coverW = Math.min(0.98 - item.x, Math.max(item.width + 0.08, 0.22));
+    const coverH = Math.min(0.32, item.height + padY * 2.2);
+    const origCoverW = Math.min(0.99 - coverX, item.width + padX * 3);
+    const boxW = Math.min(0.98 - coverX, Math.max(origCoverW + 0.06, 0.24));
 
     const newEdit: PdfAnnotation = {
       id: `ann-edit-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       pageId: selectedPage.id,
       type: 'text-edit',
-      x: item.x,
+      x: coverX,
       y: coverY,
-      width: coverW,
+      width: boxW,
       height: coverH,
       originalRect: {
-        x: item.x,
+        x: coverX,
         y: coverY,
-        width: Math.min(0.98 - item.x, item.width + 0.015),
+        width: origCoverW,
         height: coverH,
       },
       coverColorHex: '#FFFFFF',
@@ -578,6 +606,67 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     commitAnnotations([...annotations, newEdit]);
     setSelectedAnnotationId(newEdit.id);
     setEditingAnnotationId(newEdit.id);
+  };
+
+  // Permanently erase an existing PDF text block or embedded image
+  const handleEraseExistingElement = (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => {
+    if (!selectedPage) return;
+    const padX = 0.005;
+    const padY = Math.max(0.005, rect.height * 0.28);
+    const coverX = Math.max(0, rect.x - padX);
+    const coverY = Math.max(0, rect.y - padY);
+    const coverW = Math.min(0.99 - coverX, rect.width + padX * 2.5);
+    const coverH = Math.min(0.99 - coverY, rect.height + padY * 2.2);
+
+    const eraseAnn: PdfAnnotation = {
+      id: `ann-erase-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      pageId: selectedPage.id,
+      type: 'whiteout',
+      x: coverX,
+      y: coverY,
+      width: coverW,
+      height: coverH,
+      coverColorHex: '#FFFFFF',
+      opacity: 1,
+    };
+    commitAnnotations([...annotations, eraseAnn]);
+    setSelectedAnnotationId(eraseAnn.id);
+  };
+
+  // Lift an existing PDF embedded image so it can be moved, resized, or deleted
+  const handleLiftExistingImage = (img: PdfEditableImageItem) => {
+    if (!selectedPage) return;
+    const stamp = Date.now();
+    const coverAnn: PdfAnnotation = {
+      id: `ann-imgcover-${stamp}-${Math.random().toString(36).slice(2, 5)}`,
+      pageId: selectedPage.id,
+      type: 'whiteout',
+      x: Math.max(0, img.x - 0.003),
+      y: Math.max(0, img.y - 0.003),
+      width: Math.min(0.99 - img.x, img.width + 0.006),
+      height: Math.min(0.99 - img.y, img.height + 0.006),
+      coverColorHex: '#FFFFFF',
+      opacity: 1,
+    };
+    const liftedImg: PdfAnnotation = {
+      id: `ann-imglift-${stamp}-${Math.random().toString(36).slice(2, 5)}`,
+      pageId: selectedPage.id,
+      type: 'image',
+      x: img.x,
+      y: img.y,
+      width: img.width,
+      height: img.height,
+      imageDataUrl: img.imageDataUrl,
+      opacity: 1,
+    };
+    commitAnnotations([...annotations, coverAnn, liftedImg]);
+    setSelectedAnnotationId(liftedImg.id);
+    setTool('select');
   };
 
   // Normalized canvas coordinate helper
@@ -1504,17 +1593,29 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                       </div>
                     )}
 
-                    {/* Editable Existing PDF Text Layer (Adobe Edit PDF) */}
+                    {/* Editable Existing PDF Text Layer (Adobe Edit PDF: Edit inline OR Delete) */}
                     {(tool === 'edit-text' || tool === 'select') &&
                       editableTextItems.map((item) => {
-                        const alreadyEdited = pageAnnotations.some(
-                          (a) =>
-                            a.type === 'text-edit' &&
-                            a.originalRect &&
-                            Math.abs(a.originalRect.x - item.x) < 0.005 &&
-                            Math.abs(a.originalRect.y - item.y) < 0.005
-                        );
-                        if (alreadyEdited) return null;
+                        const alreadyHandled = pageAnnotations.some((a) => {
+                          if (a.type === 'text-edit' && a.originalRect) {
+                            return (
+                              Math.abs(a.originalRect.x - item.x) < 0.015 &&
+                              Math.abs(a.originalRect.y - item.y) < 0.025
+                            );
+                          }
+                          if (a.type === 'whiteout') {
+                            const cx = item.x + item.width / 2;
+                            const cy = item.y + item.height / 2;
+                            return (
+                              cx >= a.x &&
+                              cx <= a.x + (a.width ?? 0) &&
+                              cy >= a.y &&
+                              cy <= a.y + (a.height ?? 0)
+                            );
+                          }
+                          return false;
+                        });
+                        if (alreadyHandled) return null;
                         return (
                           <div
                             key={item.id}
@@ -1522,10 +1623,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                               tool === 'edit-text' ? 'adobe-existing-text-box--visible' : ''
                             }`}
                             style={{
-                              left: `${item.x * 100}%`,
-                              top: `${item.y * 100}%`,
-                              width: `${item.width * 100}%`,
-                              height: `${item.height * 100}%`,
+                              left: `${Math.max(0, item.x - 0.004) * 100}%`,
+                              top: `${Math.max(0, item.y - Math.max(0.004, item.height * 0.25)) * 100}%`,
+                              width: `${Math.min(0.99 - item.x, item.width + 0.01) * 100}%`,
+                              height: `${Math.min(0.3, item.height * 1.55) * 100}%`,
                             }}
                             title={item.text}
                             onPointerDown={(e) => {
@@ -1540,7 +1641,73 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                               e.stopPropagation();
                               handleStartEditExistingText(item);
                             }}
-                          />
+                          >
+                            {tool === 'edit-text' && (
+                              <button
+                                type="button"
+                                className="adobe-existing-del-btn"
+                                title={te.deleteSelectedButton}
+                                aria-label={te.removeAnnotationAria}
+                                onPointerDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleEraseExistingElement(item);
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                    {/* Editable Existing PDF Image Layer (Move/Resize OR Delete existing PDF images) */}
+                    {(tool === 'edit-text' || tool === 'select') &&
+                      editableImageItems.map((img) => {
+                        const alreadyCovered = pageAnnotations.some((a) => {
+                          if (a.type !== 'whiteout') return false;
+                          const cx = img.x + img.width / 2;
+                          const cy = img.y + img.height / 2;
+                          return (
+                            cx >= a.x &&
+                            cx <= a.x + (a.width ?? 0) &&
+                            cy >= a.y &&
+                            cy <= a.y + (a.height ?? 0)
+                          );
+                        });
+                        if (alreadyCovered) return null;
+                        return (
+                          <div
+                            key={img.id}
+                            className={`adobe-existing-text-box adobe-existing-img-box ${
+                              tool === 'edit-text' ? 'adobe-existing-text-box--visible' : ''
+                            }`}
+                            style={{
+                              left: `${img.x * 100}%`,
+                              top: `${img.y * 100}%`,
+                              width: `${img.width * 100}%`,
+                              height: `${img.height * 100}%`,
+                            }}
+                            onDoubleClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleLiftExistingImage(img);
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className="adobe-existing-del-btn"
+                              title={te.deleteSelectedButton}
+                              aria-label={te.removeAnnotationAria}
+                              onPointerDown={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleEraseExistingElement(img);
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
                         );
                       })}
 

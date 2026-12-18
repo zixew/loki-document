@@ -2,6 +2,7 @@
 /* critique: crisp warm-neutral canvas paired with Instrument Sans and trust emerald delivers local-first utility clarity without generic serif bloat */
 
 :root {
+  color-scheme: light;
   --bg-canvas: #F7F6F3;
   --bg-surface: #FFFFFF;
   --bg-elevated: #FBFAF8;
@@ -114,6 +115,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-canvas: #111113;
   --bg-surface: #1A1A1E;
   --bg-elevated: #161619;
