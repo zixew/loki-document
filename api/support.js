@@ -14,6 +14,8 @@ const ALLOWED_STATUSES = new Set(['Open', 'In Progress', 'Resolved']);
 const MAX_ATTACHMENTS = 3;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 12 * 1024 * 1024;
+const MAX_BODY_BYTES = 18 * 1024 * 1024;
+const MAX_DIAGNOSTICS_BYTES = 4096;
 const MIN_ELAPSED_MS = 1500;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX = 3;
@@ -40,6 +42,14 @@ function stripDangerousKeys(value) {
 }
 
 function getClientIp(req) {
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.split(',')[0].trim();
+  }
+  const vercelXff = req.headers['x-vercel-forwarded-for'];
+  if (typeof vercelXff === 'string' && vercelXff.trim()) {
+    return vercelXff.split(',')[0].trim();
+  }
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
     return xff.split(',')[0].trim();
@@ -49,11 +59,17 @@ function getClientIp(req) {
 
 function checkRateLimit(ip) {
   const now = Date.now();
-  const entries = (ipBuckets.get(ip) || []).filter(
-    (ts) => now - ts < RATE_LIMIT_WINDOW_MS
-  );
+  for (const [key, timestamps] of ipBuckets.entries()) {
+    const active = timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+    if (active.length === 0) {
+      ipBuckets.delete(key);
+    } else if (active.length !== timestamps.length) {
+      ipBuckets.set(key, active);
+    }
+  }
+
+  const entries = ipBuckets.get(ip) || [];
   if (entries.length >= RATE_LIMIT_MAX) {
-    ipBuckets.set(ip, entries);
     return false;
   }
   entries.push(now);
@@ -170,19 +186,62 @@ async function deleteGithubFile(repo, token, filePath, sha, message) {
   }
 }
 
+function createHttpError(status, code, message) {
+  const err = new Error(message);
+  err.status = status;
+  err.code = code;
+  return err;
+}
+
+function parseJsonStringSafe(raw) {
+  try {
+    return raw ? stripDangerousKeys(JSON.parse(raw)) : {};
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw createHttpError(400, 'INVALID_JSON', 'Format body JSON tidak valid.');
+    }
+    throw error;
+  }
+}
+
 async function parseJsonBody(req) {
   if (req.body && typeof req.body === 'object') {
+    const serialized = JSON.stringify(req.body);
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_BODY_BYTES) {
+      throw createHttpError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        'Ukuran payload melebihi batas maksimum.'
+      );
+    }
     return stripDangerousKeys(req.body);
   }
   if (typeof req.body === 'string') {
-    return stripDangerousKeys(JSON.parse(req.body));
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_BODY_BYTES) {
+      throw createHttpError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        'Ukuran payload melebihi batas maksimum.'
+      );
+    }
+    return parseJsonStringSafe(req.body);
   }
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_BODY_BYTES) {
+      throw createHttpError(
+        413,
+        'PAYLOAD_TOO_LARGE',
+        'Ukuran payload melebihi batas maksimum.'
+      );
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8');
-  return raw ? stripDangerousKeys(JSON.parse(raw)) : {};
+  return parseJsonStringSafe(raw);
 }
 
 export default async function handler(req, res) {
@@ -213,21 +272,15 @@ export default async function handler(req, res) {
         });
       }
 
-      const ip = getClientIp(req);
-      if (!checkRateLimit(ip)) {
-        return res.status(429).json({
-          error: 'Terlalu banyak tiket dalam 10 menit terakhir. Silakan coba lagi nanti.',
-        });
-      }
-
       const title = String(body.title || '').trim();
       const description = String(body.description || '').trim();
       const featureArea = String(body.featureArea || 'Performa / Lainnya').trim();
       const category = String(body.category || 'Bug / Kendala').trim();
       const email = String(body.email || '').trim();
-      const diagnostics = body.diagnostics && typeof body.diagnostics === 'object'
-        ? body.diagnostics
-        : null;
+      const diagnostics =
+        body.diagnostics && typeof body.diagnostics === 'object'
+          ? body.diagnostics
+          : null;
       const attachments = Array.isArray(body.attachments) ? body.attachments : [];
 
       if (!title || title.length > 120) {
@@ -240,8 +293,21 @@ export default async function handler(req, res) {
           error: 'Deskripsi wajib diisi dan maksimal 4000 karakter.',
         });
       }
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (featureArea.length > 80 || category.length > 80) {
+        return res.status(400).json({
+          error: 'Area fitur dan kategori maksimal 80 karakter.',
+        });
+      }
+      if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
         return res.status(400).json({ error: 'Format email kontak tidak valid.' });
+      }
+      if (
+        diagnostics &&
+        Buffer.byteLength(JSON.stringify(diagnostics), 'utf8') > MAX_DIAGNOSTICS_BYTES
+      ) {
+        return res.status(400).json({
+          error: 'Ukuran data diagnostik melebihi batas 4 KB.',
+        });
       }
       if (attachments.length > MAX_ATTACHMENTS) {
         return res.status(400).json({
@@ -249,27 +315,17 @@ export default async function handler(req, res) {
         });
       }
 
-      const payloadHash = crypto
-        .createHash('sha256')
-        .update(`${featureArea}|${category}|${title}|${description}`)
-        .digest('hex');
-      if (checkDuplicatePayload(payloadHash)) {
-        return res.status(409).json({
-          error: 'Tiket yang sama baru saja dikirim. Gunakan ID tiket sebelumnya untuk melacak.',
-        });
-      }
-
       let totalBytes = 0;
       const validatedAttachments = [];
       for (const att of attachments) {
-        const name = sanitizeFileName(att.name);
+        const name = sanitizeFileName(att?.name);
         const ext = getExtension(name);
         if (!ALLOWED_EXTENSIONS.has(ext)) {
           return res.status(400).json({
             error: `Format lampiran "${name}" tidak didukung. Gunakan png, jpg, jpeg, webp, gif, mp4, mov, atau webm.`,
           });
         }
-        const base64 = String(att.base64 || '').replace(/^data:[^;]+;base64,/, '');
+        const base64 = String(att?.base64 || '').replace(/^data:[^;]+;base64,/, '');
         const byteSize = Buffer.byteLength(base64, 'base64');
         if (byteSize <= 0 || byteSize > MAX_FILE_BYTES) {
           return res.status(400).json({
@@ -284,9 +340,26 @@ export default async function handler(req, res) {
         }
         validatedAttachments.push({
           name,
-          mimeType: String(att.mimeType || 'application/octet-stream'),
+          mimeType: String(att?.mimeType || 'application/octet-stream'),
           sizeBytes: byteSize,
           base64,
+        });
+      }
+
+      const ip = getClientIp(req);
+      if (!checkRateLimit(ip)) {
+        return res.status(429).json({
+          error: 'Terlalu banyak tiket dalam 10 menit terakhir. Silakan coba lagi nanti.',
+        });
+      }
+
+      const payloadHash = crypto
+        .createHash('sha256')
+        .update(`${featureArea}|${category}|${title}|${description}`)
+        .digest('hex');
+      if (checkDuplicatePayload(payloadHash)) {
+        return res.status(409).json({
+          error: 'Tiket yang sama baru saja dikirim. Gunakan ID tiket sebelumnya untuk melacak.',
         });
       }
 
@@ -366,14 +439,18 @@ export default async function handler(req, res) {
           .filter((line) => line !== null)
           .join('\n');
 
-        await githubFetch(repo, token, '/issues', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: `[${ticketId}] [${featureArea}] ${title}`,
-            body: issueBody,
-          }),
-        });
+        try {
+          await githubFetch(repo, token, '/issues', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: `[${ticketId}] [${featureArea}] ${title}`,
+              body: issueBody,
+            }),
+          });
+        } catch (issueErr) {
+          console.error('[support-api] GitHub issue mirror failed:', issueErr);
+        }
 
         return res.status(201).json({
           ok: true,
@@ -382,6 +459,7 @@ export default async function handler(req, res) {
           createdAt,
         });
       } catch (uploadErr) {
+        recentHashes.delete(payloadHash);
         // Roll back uploaded attachments if ticket creation fails mid-way
         for (const item of uploadedPaths) {
           if (item.sha) {
@@ -550,6 +628,13 @@ export default async function handler(req, res) {
       );
 
       for (const att of Array.isArray(record.attachments) ? record.attachments : []) {
+        if (
+          typeof att?.path !== 'string' ||
+          !att.path.startsWith(`attachments/${ticketId}/`) ||
+          att.path.includes('..')
+        ) {
+          continue;
+        }
         const attFile = await getGithubFile(repo, token, att.path);
         if (attFile?.sha) {
           await deleteGithubFile(
@@ -575,10 +660,19 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Metode HTTP tidak diizinkan.' });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Terjadi kesalahan internal pada layanan bantuan.';
-    return res.status(500).json({ error: message });
+    if (error && error.status === 413 && error.code === 'PAYLOAD_TOO_LARGE') {
+      return res.status(413).json({
+        error: 'Ukuran payload melebihi batas maksimum.',
+      });
+    }
+    if (error && error.status === 400 && error.code === 'INVALID_JSON') {
+      return res.status(400).json({
+        error: 'Format body JSON tidak valid.',
+      });
+    }
+    console.error('[support-api]', error);
+    return res.status(500).json({
+      error: 'Terjadi kesalahan internal pada layanan bantuan.',
+    });
   }
 }

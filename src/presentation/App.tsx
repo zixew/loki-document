@@ -4,10 +4,26 @@ import { useRouter } from './hooks/useRouter';
 import { CategoryWorkspace } from './workspaces/CategoryWorkspace';
 import { ConvertWorkspace } from './workspaces/ConvertWorkspace';
 import { DashboardWorkspace } from './workspaces/DashboardWorkspace';
+import { ExcelToolsWorkspace } from './workspaces/ExcelToolsWorkspace';
 import { MergeSplitWorkspace } from './workspaces/MergeSplitWorkspace';
 import { PdfEditorWorkspace } from './workspaces/PdfEditorWorkspace';
 import { SupportWorkspace } from './workspaces/SupportWorkspace';
+import { WordToolsWorkspace } from './workspaces/WordToolsWorkspace';
 import { YouTubeWorkspace } from './workspaces/YouTubeWorkspace';
+
+const THEME_STORAGE_KEY = 'lokidocument_theme';
+
+function getInitialTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') {
+    return 'light';
+  }
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
 
 function getInitialReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -18,11 +34,16 @@ function getInitialReducedMotion(): boolean {
 
 export const App: React.FC = () => {
   const { route, navigate } = useRouter();
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [motionPaused, setMotionPaused] = useState<boolean>(getInitialReducedMotion);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
   }, [theme]);
 
   useEffect(() => {
@@ -109,6 +130,22 @@ export const App: React.FC = () => {
             mode={route.mode}
             motionPaused={motionPaused}
             onBackCategory={() => navigate('/kategori/youtube')}
+          />
+        )}
+        {route.kind === 'word-tool' && (
+          <WordToolsWorkspace
+            key={route.mode}
+            mode={route.mode}
+            motionPaused={motionPaused}
+            onBackCategory={() => navigate('/kategori/word')}
+          />
+        )}
+        {route.kind === 'excel-tool' && (
+          <ExcelToolsWorkspace
+            key={route.mode}
+            mode={route.mode}
+            motionPaused={motionPaused}
+            onBackCategory={() => navigate('/kategori/excel')}
           />
         )}
         {route.kind === 'support' && (

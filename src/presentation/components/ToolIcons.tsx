@@ -13,6 +13,14 @@ export type ToolIconId =
   | 'split'
   | 'youtube-mp3'
   | 'youtube-mp4'
+  | 'word-merge'
+  | 'word-to-text'
+  | 'word-to-html'
+  | 'text-to-word'
+  | 'excel-to-csv'
+  | 'csv-to-excel'
+  | 'excel-to-pdf'
+  | 'excel-merge'
   | 'cat-pdf'
   | 'cat-word'
   | 'cat-excel'
@@ -340,6 +348,300 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ id, className }) => {
           <path
             d="M13.8 12.2l6.8 3.8-6.8 3.8v-7.6Z"
             fill="currentColor"
+          />
+        </svg>
+      );
+
+    case 'word-merge':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="4.5"
+            width="10.5"
+            height="12.5"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path
+            d="M6.6 8.5l1.1 4.2 1.5-2.8 1.5 2.8 1.1-4.2"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect
+            x="17.5"
+            y="4.5"
+            width="10.5"
+            height="12.5"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path
+            d="M20.1 8.5l1.1 4.2 1.5-2.8 1.5 2.8 1.1-4.2"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.25 17v3.2L16 23l6.75-2.8V17M16 23v4.5M13.5 25l2.5 2.5 2.5-2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'word-to-text':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="5.5"
+            width="12"
+            height="15.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          />
+          <path
+            d="M6.8 10.5l1.3 5 1.9-3.6 1.9 3.6 1.3-5"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M16 13.5h4.5M18.8 11.2l2.2 2.3-2.2 2.3"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <rect
+            x="18.5"
+            y="11"
+            width="9.5"
+            height="15.5"
+            rx="1.8"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          />
+          <path
+            d="M21 15.5h4.5M21 19h4.5M21 22.5h3"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'word-to-html':
+      return (
+        <svg {...shared}>
+          <path
+            d="M6.5 4.5h13l6 6V26a1.5 1.5 0 0 1-1.5 1.5h-17.5A1.5 1.5 0 0 1 5 26V6A1.5 1.5 0 0 1 6.5 4.5Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M19.5 4.5v6h6" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+          <path
+            d="M12 15.5L8.8 19l3.2 3.5M20 15.5l3.2 3.5-3.2 3.5M17.2 14.8l-2.4 8.4"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'text-to-word':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="6"
+            width="11.5"
+            height="14.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path
+            d="M7 10.5h5.5M7 14h5.5M7 17.5h3.5"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+          />
+          <path
+            d="M14.5 10.5h7.5l5 5v10a1.5 1.5 0 0 1-1.5 1.5h-11a1.5 1.5 0 0 1-1.5-1.5V12a1.5 1.5 0 0 1 1.5-1.5Z"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M22 10.5v5h5" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+          <path
+            d="M16.2 18l1.3 5 1.9-3.4 1.9 3.4 1.3-5"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'excel-to-csv':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="5"
+            width="14.5"
+            height="14"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          />
+          <path
+            d="M4.5 10h14.5M4.5 14.5h14.5M11.5 5v14"
+            stroke="currentColor"
+            strokeWidth="1.45"
+          />
+          <rect
+            x="16.5"
+            y="14"
+            width="11"
+            height="13"
+            rx="2"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M19.5 18.5h5M19.5 22h2.5"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+          />
+          <path
+            d="M24.2 21.5c0 1.4-.6 2.4-1.4 3"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'csv-to-excel':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="5.5"
+            width="11.5"
+            height="13.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path
+            d="M6.8 10h5.8M6.8 13.5h3.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M12.2 13c0 1.3-.5 2.2-1.2 2.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+          />
+          <rect
+            x="13.5"
+            y="12.5"
+            width="14.5"
+            height="14"
+            rx="1.8"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M13.5 17.5h14.5M13.5 22h14.5M20.5 12.5v14"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <rect x="15" y="14" width="4" height="2" rx="0.4" fill="currentColor" opacity="0.3" />
+        </svg>
+      );
+
+    case 'excel-to-pdf':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="5.5"
+            width="14"
+            height="13.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          />
+          <path
+            d="M4 10.5h14M4 15h14M10.5 5.5v13.5"
+            stroke="currentColor"
+            strokeWidth="1.45"
+          />
+          <path
+            d="M15.5 11.5h7l4.5 4.5v10a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 14 26V13a1.5 1.5 0 0 1 1.5-1.5Z"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M22.5 11.5V16H27" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+          <rect x="16.5" y="19" width="8" height="4.5" rx="0.8" fill="currentColor" opacity="0.22" />
+          <path d="M18 21.2h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'excel-merge':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="4.5"
+            width="10.5"
+            height="12"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path d="M4 9h10.5M9.2 4.5v12" stroke="currentColor" strokeWidth="1.35" />
+          <rect
+            x="17.5"
+            y="4.5"
+            width="10.5"
+            height="12"
+            rx="1.5"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path d="M17.5 9h10.5M22.7 4.5v12" stroke="currentColor" strokeWidth="1.35" />
+          <path
+            d="M9.25 16.5v3.5L16 23l6.75-3v-3.5M16 23v4.5M13.5 25l2.5 2.5 2.5-2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         </svg>
       );

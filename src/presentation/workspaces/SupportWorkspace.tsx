@@ -115,8 +115,8 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   const attachmentsRef = useRef<LocalAttachmentItem[]>([]);
+  const isMountedRef = useRef(true);
 
-  // Ticket submission form state
   const [featureArea, setFeatureArea] = useState<SupportFeatureArea>('Konversi & OCR');
   const [category, setCategory] = useState<SupportCategory>('Bug / Kendala');
   const [title, setTitle] = useState('');
@@ -134,7 +134,6 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
     useState<SupportTicketSubmissionResult | null>(null);
   const [copiedTicketId, setCopiedTicketId] = useState(false);
 
-  // Ticket tracking state
   const [trackQuery, setTrackQuery] = useState('');
   const [recentTickets, setRecentTickets] = useState<string[]>(() =>
     typeof window !== 'undefined' ? readRecentTickets() : []
@@ -148,9 +147,12 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   }, [attachments]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
       attachmentsRef.current.forEach((item) => {
         if (item.previewUrl) {
@@ -190,6 +192,14 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
       try {
         const base64 = await fileToBase64(file);
+        if (!isMountedRef.current) {
+          nextItems.forEach((item) => {
+            if (item.previewUrl) {
+              URL.revokeObjectURL(item.previewUrl);
+            }
+          });
+          return;
+        }
         const isImage = file.type.startsWith('image/');
         nextItems.push({
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -202,10 +212,21 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           previewUrl: isImage ? URL.createObjectURL(file) : null,
         });
       } catch (err) {
-        setSubmitError(
-          err instanceof Error ? err.message : `Gagal memproses ${file.name}.`
-        );
+        if (isMountedRef.current) {
+          setSubmitError(
+            err instanceof Error ? err.message : `Gagal memproses ${file.name}.`
+          );
+        }
       }
+    }
+
+    if (!isMountedRef.current) {
+      nextItems.forEach((item) => {
+        if (item.previewUrl) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      });
+      return;
     }
 
     if (nextItems.length > 0) {
@@ -214,13 +235,11 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   };
 
   const handleRemoveAttachment = (id: string) => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
+    const target = attachmentsRef.current.find((item) => item.id === id);
+    if (target?.previewUrl) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleSubmitTicket = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -253,15 +272,22 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           hpWebsite,
           elapsedMs: Date.now() - mountTimeRef.current,
         },
-        (pct) => setUploadPercent(pct)
+        (pct) => {
+          if (isMountedRef.current) {
+            setUploadPercent(pct);
+          }
+        }
       );
+
+      if (!isMountedRef.current) {
+        return;
+      }
 
       setSubmitResult(result);
       const updatedRecent = saveRecentTicket(result.ticketId);
       setRecentTickets(updatedRecent);
       setTrackQuery(result.ticketId);
 
-      // Clear form fields on success
       setTitle('');
       setDescription('');
       attachments.forEach((a) => {
@@ -271,6 +297,9 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
       });
       setAttachments([]);
     } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
       if (err instanceof DomainError) {
         setSubmitError(err.message);
       } else {
@@ -279,7 +308,9 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
         );
       }
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -307,10 +338,16 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
     try {
       const details = await container.trackSupportTicketUseCase.execute(query);
+      if (!isMountedRef.current) {
+        return;
+      }
       setTrackedTicket(details);
       setTrackQuery(details.ticketId);
       setRecentTickets(saveRecentTicket(details.ticketId));
     } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
       if (err instanceof DomainError) {
         setTrackError(err.message);
       } else {
@@ -319,7 +356,9 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
         );
       }
     } finally {
-      setIsTracking(false);
+      if (isMountedRef.current) {
+        setIsTracking(false);
+      }
     }
   };
 
@@ -459,6 +498,8 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
               ref={fileInputRef}
               type="file"
               className="file-input-hidden"
+              aria-hidden="true"
+              tabIndex={-1}
               multiple
               accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm"
               onChange={(e) => {
@@ -549,7 +590,6 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             </span>
           </label>
 
-          {/* Honeypot anti-spam field */}
           <div className="support-hp-field" aria-hidden="true">
             <label htmlFor="support-hp-website">Situs Web</label>
             <input

@@ -191,7 +191,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             id="dashboard-tool-search"
             type="search"
             className="dashboard-centered-search"
-            placeholder="Cari alat di semua kategori, misalnya PDF ke Word, OCR, MP3, atau MP4..."
+            placeholder="Cari alat (Word, Excel, OCR, MP3)..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />

@@ -129,13 +129,69 @@ describe('Client-Side Route Resolution', () => {
       title: 'YouTube ke MP4 | LokiDocument',
     });
 
+    expect(resolveRoute('/gabung-word')).toEqual({
+      path: '/gabung-word',
+      kind: 'word-tool',
+      mode: 'merge',
+      title: 'Gabung Word (.docx) | LokiDocument',
+    });
+
+    expect(resolveRoute('/word-to-text')).toEqual({
+      path: '/word-to-text',
+      kind: 'word-tool',
+      mode: 'to-text',
+      title: 'Word ke Teks & Markdown | LokiDocument',
+    });
+
+    expect(resolveRoute('/word-to-html')).toEqual({
+      path: '/word-to-html',
+      kind: 'word-tool',
+      mode: 'to-html',
+      title: 'Word ke HTML | LokiDocument',
+    });
+
+    expect(resolveRoute('/text-to-word')).toEqual({
+      path: '/text-to-word',
+      kind: 'word-tool',
+      mode: 'from-markdown',
+      title: 'Teks / Markdown ke Word | LokiDocument',
+    });
+
+    expect(resolveRoute('/excel-to-csv')).toEqual({
+      path: '/excel-to-csv',
+      kind: 'excel-tool',
+      mode: 'to-csv',
+      title: 'Excel ke CSV & JSON | LokiDocument',
+    });
+
+    expect(resolveRoute('/csv-to-excel')).toEqual({
+      path: '/csv-to-excel',
+      kind: 'excel-tool',
+      mode: 'from-csv',
+      title: 'CSV / JSON ke Excel | LokiDocument',
+    });
+
+    expect(resolveRoute('/excel-to-pdf')).toEqual({
+      path: '/excel-to-pdf',
+      kind: 'excel-tool',
+      mode: 'to-pdf',
+      title: 'Excel ke PDF | LokiDocument',
+    });
+
+    expect(resolveRoute('/gabung-excel')).toEqual({
+      path: '/gabung-excel',
+      kind: 'excel-tool',
+      mode: 'merge',
+      title: 'Gabung Excel (.xlsx) | LokiDocument',
+    });
+
     expect(resolveRoute('/bantuan')).toEqual({
       path: '/bantuan',
       kind: 'support',
       title: 'Pusat Bantuan | LokiDocument',
     });
 
-    expect(ROUTES).toHaveLength(19);
+    expect(ROUTES).toHaveLength(27);
   });
 
   it('normalizes trailing slashes, uppercase paths, and query/hash fragments', () => {

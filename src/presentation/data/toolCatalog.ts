@@ -54,9 +54,9 @@ export const EXTENSION_CATEGORIES: readonly ExtensionCategoryItem[] = [
     id: 'word',
     path: '/kategori/word',
     title: 'Word & Teks',
-    extensions: ['.docx', '.rtf', '.txt'],
+    extensions: ['.docx', '.rtf', '.txt', '.md', '.html'],
     description:
-      'Ubah dokumen Word atau teks menjadi PDF, serta konversi PDF ke berkas Word (.docx).',
+      'Konversi, gabungkan, dan ekstrak dokumen Word (.docx) ke PDF, Teks, Markdown, atau HTML.',
     accentToken: 'word',
     iconId: 'cat-word',
   },
@@ -64,9 +64,9 @@ export const EXTENSION_CATEGORIES: readonly ExtensionCategoryItem[] = [
     id: 'excel',
     path: '/kategori/excel',
     title: 'Lembar Kerja Excel',
-    extensions: ['.xlsx'],
+    extensions: ['.xlsx', '.csv', '.json'],
     description:
-      'Ekstrak tabel dan kolom angka dari berkas PDF atau hasil pindai OCR ke Excel (.xlsx).',
+      'Ekstrak PDF ke Excel, konversi CSV/JSON, cetak lembar kerja ke PDF, serta gabungkan .xlsx.',
     accentToken: 'excel',
     iconId: 'cat-excel',
   },
@@ -224,6 +224,94 @@ export const TOOL_CATALOG: readonly ToolCatalogItem[] = [
       'Unduh video YouTube dalam format MP4 atau WebM dari 360p hingga 4K dengan pilihan codec.',
     iconId: 'youtube-mp4',
     keywords: ['youtube', 'mp4', 'video', 'webm', 'hd', '4k', '1080p', 'h264'],
+  },
+  {
+    id: 'word-merge',
+    categories: ['word'],
+    path: '/gabung-word',
+    tintKey: 'word',
+    title: 'Gabung Word (.docx)',
+    description:
+      'Susun urutan beberapa dokumen Word (.docx) dan gabungkan menjadi satu berkas utuh.',
+    iconId: 'word-merge',
+    keywords: ['word', 'docx', 'gabung', 'merge', 'satukan', 'bundel'],
+  },
+  {
+    id: 'word-to-text',
+    categories: ['word'],
+    path: '/word-to-text',
+    tintKey: 'word',
+    title: 'Word ke Teks / Markdown',
+    description:
+      'Ekstrak isi dokumen Word (.docx) menjadi berkas teks polos (.txt) atau Markdown (.md) yang bersih.',
+    iconId: 'word-to-text',
+    keywords: ['word', 'docx', 'txt', 'teks', 'markdown', 'md', 'ekstrak'],
+  },
+  {
+    id: 'word-to-html',
+    categories: ['word'],
+    path: '/word-to-html',
+    tintKey: 'word',
+    title: 'Word ke HTML',
+    description:
+      'Ubah dokumen Word (.docx) menjadi halaman HTML mandiri siap terbit dengan pratinjau langsung.',
+    iconId: 'word-to-html',
+    keywords: ['word', 'docx', 'html', 'web', 'halaman', 'ekspor'],
+  },
+  {
+    id: 'text-to-word',
+    categories: ['word'],
+    path: '/text-to-word',
+    tintKey: 'word',
+    title: 'Teks / Markdown ke Word',
+    description:
+      'Tulis atau unggah Markdown dan teks berstruktur dengan judul, daftar, serta tabel menjadi .docx.',
+    iconId: 'text-to-word',
+    keywords: ['markdown', 'md', 'txt', 'teks', 'word', 'docx', 'buat'],
+  },
+  {
+    id: 'excel-to-csv',
+    categories: ['excel'],
+    path: '/excel-to-csv',
+    tintKey: 'excel',
+    title: 'Excel ke CSV / JSON',
+    description:
+      'Pilih sheet dari berkas Excel (.xlsx) dan ekspor ke format CSV koma, titik koma, atau JSON.',
+    iconId: 'excel-to-csv',
+    keywords: ['excel', 'xlsx', 'csv', 'json', 'ekspor', 'sheet', 'data'],
+  },
+  {
+    id: 'csv-to-excel',
+    categories: ['excel'],
+    path: '/csv-to-excel',
+    tintKey: 'excel',
+    title: 'CSV / JSON ke Excel',
+    description:
+      'Unggah atau tempel data CSV dan JSON untuk diubah menjadi lembar kerja Excel (.xlsx) rapi.',
+    iconId: 'csv-to-excel',
+    keywords: ['csv', 'json', 'excel', 'xlsx', 'impor', 'tabel', 'spreadsheet'],
+  },
+  {
+    id: 'excel-to-pdf',
+    categories: ['excel'],
+    path: '/excel-to-pdf',
+    tintKey: 'excel',
+    title: 'Excel ke PDF',
+    description:
+      'Cetak seluruh sheet Excel (.xlsx) menjadi dokumen PDF tabel multi-halaman ukuran A4 atau Letter.',
+    iconId: 'excel-to-pdf',
+    keywords: ['excel', 'xlsx', 'pdf', 'cetak', 'tabel', 'a4', 'lanskap'],
+  },
+  {
+    id: 'excel-merge',
+    categories: ['excel'],
+    path: '/gabung-excel',
+    tintKey: 'excel',
+    title: 'Gabung Excel (.xlsx)',
+    description:
+      'Gabungkan beberapa berkas Excel (.xlsx) sebagai sheet terpisah atau satukan ke dalam satu sheet.',
+    iconId: 'excel-merge',
+    keywords: ['excel', 'xlsx', 'gabung', 'merge', 'sheet', 'workbook'],
   },
 ] as const;
 

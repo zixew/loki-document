@@ -212,6 +212,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   const toolConfig = CONVERT_TOOL_CONFIG[format];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
 
   const [inputs, setInputs] = useState<DocumentInput[]>([]);
   const [dpi, setDpi] = useState<DpiOption>(150);
@@ -244,8 +245,11 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   } = useArtifactBundleUrls<ConversionResult>();
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
     };
   }, []);
 
@@ -341,18 +345,23 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
           },
         },
         (evt) => {
-          setProgress(evt);
+          if (!controller.signal.aborted && isMountedRef.current) {
+            setProgress(evt);
+          }
         },
         controller.signal
       );
 
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || !isMountedRef.current) {
         return;
       }
 
       setOutputBundle(convResult);
       setPhase('complete');
     } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
       if (err instanceof CancelledError) {
         setPhase('ready');
         setErrorMessage('');
@@ -366,7 +375,9 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
         setPhase('error');
       }
     } finally {
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -468,6 +479,8 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
         ref={fileInputRef}
         type="file"
         className="file-input-hidden"
+        aria-hidden="true"
+        tabIndex={-1}
         multiple={toolConfig.allowMultiple}
         accept={toolConfig.accept}
         onChange={(e) => {

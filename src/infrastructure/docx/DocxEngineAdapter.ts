@@ -15,7 +15,7 @@ import {
   WidthType,
 } from 'docx';
 import mammoth from 'mammoth';
-import type { StructuredBlock, StructuredPage } from '@/domain/entities/Document';
+import type { StructuredBlock, StructuredPage, TableRowData } from '@/domain/entities/Document';
 import type { IDocxEngine } from '@/domain/ports/Engines';
 
 const ALIGN_MAP = {
@@ -28,6 +28,9 @@ const HEADING_MAP = {
   1: HeadingLevel.HEADING_1,
   2: HeadingLevel.HEADING_2,
   3: HeadingLevel.HEADING_3,
+  4: HeadingLevel.HEADING_4,
+  5: HeadingLevel.HEADING_5,
+  6: HeadingLevel.HEADING_6,
 } as const;
 
 const TABLE_BORDER = {
@@ -131,6 +134,213 @@ function buildPageImageParagraph(
       }),
     ],
   });
+}
+
+function parseInlineRuns(text: string, size = 21): TextRun[] {
+  const runs: TextRun[] = [];
+  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null = tokenRegex.exec(text);
+
+  while (match !== null) {
+    if (match.index > lastIdx) {
+      runs.push(new TextRun({ text: text.slice(lastIdx, match.index), size }));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      runs.push(new TextRun({ text: token.slice(2, -2), bold: true, size }));
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      runs.push(new TextRun({ text: token.slice(1, -1), italics: true, size }));
+    }
+    lastIdx = match.index + token.length;
+    match = tokenRegex.exec(text);
+  }
+
+  if (lastIdx < text.length) {
+    runs.push(new TextRun({ text: text.slice(lastIdx), size }));
+  }
+
+  return runs.length > 0 ? runs : [new TextRun({ text, size })];
+}
+
+function splitMarkdownPipeRow(line: string): string[] {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) {
+    trimmed = trimmed.slice(1);
+  }
+  if (trimmed.endsWith('|')) {
+    let backslashes = 0;
+    for (let k = trimmed.length - 2; k >= 0 && trimmed[k] === '\\'; k -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 0) {
+      trimmed = trimmed.slice(0, -1);
+    }
+  }
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      current += '|';
+      i += 1;
+    } else if (trimmed[i] === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isMarkdownSeparatorRow(line: string): boolean {
+  const cells = splitMarkdownPipeRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function isNumericCellText(value: string): boolean {
+  const clean = value.replace(/^(rp|usd|\$|€)\s*/i, '').trim();
+  if (!clean) {
+    return false;
+  }
+  return /^-?[\d.,]+%?$/.test(clean);
+}
+
+function buildTableBlockFromMatrix(matrix: string[][]): Extract<StructuredBlock, { kind: 'table' }> {
+  const colCount = Math.max(1, ...matrix.map((r) => r.length));
+  const equalWidth = Math.floor(100 / colCount);
+  const columnWidthsPct = Array.from({ length: colCount }, (_, idx) =>
+    idx === colCount - 1 ? 100 - equalWidth * (colCount - 1) : equalWidth
+  );
+
+  const columnAligns: Array<'left' | 'center' | 'right'> = [];
+  for (let c = 0; c < colCount; c += 1) {
+    let numericCount = 0;
+    let nonEmptyCount = 0;
+    for (let r = 1; r < matrix.length; r += 1) {
+      const val = (matrix[r][c] ?? '').trim();
+      if (val) {
+        nonEmptyCount += 1;
+        if (isNumericCellText(val)) {
+          numericCount += 1;
+        }
+      }
+    }
+    columnAligns.push(
+      nonEmptyCount > 0 && numericCount >= Math.ceil(nonEmptyCount * 0.6)
+        ? 'right'
+        : 'left'
+    );
+  }
+
+  const rows: TableRowData[] = matrix.map((cells, rowIdx) => {
+    const padded = Array.from({ length: colCount }, (_, c) => cells[c] ?? '');
+    const firstCell = (padded[0] ?? '').trim().toLowerCase();
+    const isHeader = rowIdx === 0;
+    const isTotal =
+      !isHeader &&
+      /^(total|jumlah|grand total|subtotal)\b/i.test(firstCell);
+    return {
+      cells: padded,
+      isHeader,
+      isTotal,
+    };
+  });
+
+  return {
+    kind: 'table',
+    rows,
+    columnWidthsPct,
+    columnAligns,
+  };
+}
+
+function decodeHtmlText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-fA-F]+);/gi, (full, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
+    .replace(/&#(\d+);/g, (full, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseHtmlToDocxChildren(html: string): Array<Paragraph | Table> {
+  const children: Array<Paragraph | Table> = [];
+  const blockRegex = /<(h[1-6]|p|li|table)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null = blockRegex.exec(html);
+
+  while (match !== null) {
+    const tag = match[1].toLowerCase();
+    const inner = match[2];
+
+    if (tag === 'table') {
+      const rowMatches = Array.from(inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi));
+      const matrix: string[][] = [];
+      for (const rm of rowMatches) {
+        const cellMatches = Array.from(
+          rm[1].matchAll(/<(?:th|td)[^>]*>([\s\S]*?)<\/(?:th|td)>/gi)
+        );
+        const cells = cellMatches.map((cm) => decodeHtmlText(cm[1]));
+        if (cells.length > 0) {
+          matrix.push(cells);
+        }
+      }
+      if (matrix.length > 0) {
+        children.push(buildTable(buildTableBlockFromMatrix(matrix)));
+        children.push(new Paragraph({ spacing: { after: 100 }, children: [] }));
+      }
+    } else if (/^h[1-6]$/.test(tag)) {
+      const text = decodeHtmlText(inner);
+      if (text) {
+        const level = Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6;
+        children.push(
+          new Paragraph({
+            text,
+            heading: HEADING_MAP[level],
+            spacing: { before: 180, after: 100 },
+          })
+        );
+      }
+    } else if (tag === 'li') {
+      const text = decodeHtmlText(inner);
+      if (text) {
+        children.push(
+          new Paragraph({
+            bullet: { level: 0 },
+            spacing: { after: 60 },
+            children: [new TextRun({ text, size: 21 })],
+          })
+        );
+      }
+    } else if (tag === 'p') {
+      const text = decodeHtmlText(inner);
+      if (text) {
+        children.push(
+          new Paragraph({
+            spacing: { after: 100 },
+            children: [new TextRun({ text, size: 21 })],
+          })
+        );
+      }
+    }
+
+    match = blockRegex.exec(html);
+  }
+
+  return children;
 }
 
 export class DocxEngineAdapter implements IDocxEngine {
@@ -315,5 +525,230 @@ export class DocxEngineAdapter implements IDocxEngine {
       input as Parameters<typeof mammoth.extractRawText>[0]
     );
     return result.value ?? '';
+  }
+
+  public async extractHtmlFromDocx(bytes: Uint8Array): Promise<string> {
+    const copy = new Uint8Array(bytes);
+    const input: { arrayBuffer: ArrayBuffer; buffer?: Uint8Array } = {
+      arrayBuffer: copy.buffer,
+    };
+    if (typeof Buffer !== 'undefined') {
+      input.buffer = Buffer.from(copy);
+    }
+    const result = await mammoth.convertToHtml(
+      input as Parameters<typeof mammoth.convertToHtml>[0]
+    );
+    return result.value ?? '';
+  }
+
+  public async generateDocxFromMarkdown(
+    title: string,
+    markdown: string
+  ): Promise<Uint8Array> {
+    const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+    const children: Array<Paragraph | Table> = [];
+
+    const firstNonEmpty = lines.find((l) => l.trim().length > 0)?.trim() ?? '';
+    if (!firstNonEmpty.startsWith('# ') && title.trim()) {
+      children.push(
+        new Paragraph({
+          text: title.trim(),
+          heading: HeadingLevel.HEADING_1,
+          spacing: { after: 160 },
+        })
+      );
+    }
+
+    let i = 0;
+    while (i < lines.length) {
+      const rawLine = lines[i];
+      const trimmed = rawLine.trim();
+
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      // Detect Markdown pipe table (header row + separator row)
+      if (
+        trimmed.includes('|') &&
+        i + 1 < lines.length &&
+        isMarkdownSeparatorRow(lines[i + 1])
+      ) {
+        const matrix: string[][] = [splitMarkdownPipeRow(trimmed)];
+        i += 2;
+        while (i < lines.length) {
+          const rowLine = lines[i].trim();
+          if (!rowLine || !rowLine.includes('|')) {
+            break;
+          }
+          matrix.push(splitMarkdownPipeRow(rowLine));
+          i += 1;
+        }
+        children.push(buildTable(buildTableBlockFromMatrix(matrix)));
+        children.push(new Paragraph({ spacing: { after: 120 }, children: [] }));
+        continue;
+      }
+
+      const h3Match = /^###\s+(.+)$/.exec(trimmed);
+      if (h3Match) {
+        children.push(
+          new Paragraph({
+            text: h3Match[1].trim(),
+            heading: HeadingLevel.HEADING_3,
+            spacing: { before: 140, after: 80 },
+          })
+        );
+        i += 1;
+        continue;
+      }
+
+      const h2Match = /^##\s+(.+)$/.exec(trimmed);
+      if (h2Match) {
+        children.push(
+          new Paragraph({
+            text: h2Match[1].trim(),
+            heading: HeadingLevel.HEADING_2,
+            spacing: { before: 180, after: 100 },
+          })
+        );
+        i += 1;
+        continue;
+      }
+
+      const h1Match = /^#\s+(.+)$/.exec(trimmed);
+      if (h1Match) {
+        children.push(
+          new Paragraph({
+            text: h1Match[1].trim(),
+            heading: HeadingLevel.HEADING_1,
+            spacing: { before: 200, after: 120 },
+          })
+        );
+        i += 1;
+        continue;
+      }
+
+      const bulletMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+      if (bulletMatch) {
+        children.push(
+          new Paragraph({
+            bullet: { level: 0 },
+            spacing: { after: 60 },
+            children: parseInlineRuns(bulletMatch[1].trim(), 21),
+          })
+        );
+        i += 1;
+        continue;
+      }
+
+      children.push(
+        new Paragraph({
+          spacing: { after: 110 },
+          children: parseInlineRuns(trimmed, 21),
+        })
+      );
+      i += 1;
+    }
+
+    if (children.length === 0) {
+      children.push(new Paragraph({ children: [new TextRun({ text: '' })] }));
+    }
+
+    const doc = new Document({
+      title: title || 'Dokumen LokiDocument',
+      sections: [
+        {
+          properties: {
+            page: {
+              margin: {
+                top: 720,
+                right: 720,
+                bottom: 720,
+                left: 720,
+              },
+            },
+          },
+          children,
+        },
+      ],
+    });
+
+    const arrayBuffer = await Packer.toArrayBuffer(doc);
+    return new Uint8Array(arrayBuffer);
+  }
+
+  public async mergeDocxFiles(
+    files: Array<{ name: string; bytes: Uint8Array }>,
+    insertPageBreaks: boolean
+  ): Promise<Uint8Array> {
+    const children: Array<Paragraph | Table> = [];
+
+    for (let idx = 0; idx < files.length; idx += 1) {
+      if (idx > 0) {
+        if (insertPageBreaks) {
+          children.push(
+            new Paragraph({
+              children: [new PageBreak()],
+            })
+          );
+        } else {
+          children.push(
+            new Paragraph({
+              spacing: { before: 160, after: 160 },
+              children: [],
+            })
+          );
+        }
+      }
+
+      const html = await this.extractHtmlFromDocx(files[idx].bytes);
+      const parsedChildren = parseHtmlToDocxChildren(html);
+
+      if (parsedChildren.length > 0) {
+        children.push(...parsedChildren);
+      } else {
+        const rawText = await this.extractTextFromDocx(files[idx].bytes);
+        const lines = rawText
+          .replace(/\r\n/g, '\n')
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        for (const line of lines) {
+          children.push(
+            new Paragraph({
+              spacing: { after: 100 },
+              children: [new TextRun({ text: line, size: 21 })],
+            })
+          );
+        }
+      }
+    }
+
+    if (children.length === 0) {
+      children.push(new Paragraph({ children: [new TextRun({ text: '' })] }));
+    }
+
+    const doc = new Document({
+      title: 'Dokumen Gabungan LokiDocument',
+      sections: [
+        {
+          properties: {
+            page: {
+              margin: {
+                top: 720,
+                right: 720,
+                bottom: 720,
+                left: 720,
+              },
+            },
+          },
+          children,
+        },
+      ],
+    });
+
+    const arrayBuffer = await Packer.toArrayBuffer(doc);
+    return new Uint8Array(arrayBuffer);
   }
 }

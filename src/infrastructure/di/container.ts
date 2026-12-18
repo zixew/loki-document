@@ -8,6 +8,8 @@ import { SubmitSupportTicketUseCase } from '@/application/use-cases/SubmitSuppor
 import { TrackSupportTicketUseCase } from '@/application/use-cases/TrackSupportTicketUseCase';
 import { FetchYouTubeMetadataUseCase } from '@/application/use-cases/FetchYouTubeMetadataUseCase';
 import { RequestYouTubeDownloadUseCase } from '@/application/use-cases/RequestYouTubeDownloadUseCase';
+import { WordToolsUseCase } from '@/application/use-cases/WordToolsUseCase';
+import { ExcelToolsUseCase } from '@/application/use-cases/ExcelToolsUseCase';
 import { JsZipAdapter } from '../archive/JsZipAdapter';
 import { DocxEngineAdapter } from '../docx/DocxEngineAdapter';
 import { TesseractOcrAdapter } from '../ocr/TesseractOcrAdapter';
@@ -42,4 +44,6 @@ export const container = {
   trackSupportTicketUseCase: new TrackSupportTicketUseCase(supportGateway),
   fetchYouTubeMetadataUseCase: new FetchYouTubeMetadataUseCase(youtubeGateway),
   requestYouTubeDownloadUseCase: new RequestYouTubeDownloadUseCase(youtubeGateway),
+  wordToolsUseCase: new WordToolsUseCase(docxEngine),
+  excelToolsUseCase: new ExcelToolsUseCase(xlsxEngine, pdfEngine),
 };

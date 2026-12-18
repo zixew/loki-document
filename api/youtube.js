@@ -17,7 +17,31 @@ const ALLOWED_VIDEO_RESOLUTIONS = new Set([
   '2160',
 ]);
 const ALLOWED_VIDEO_CODECS = new Set(['h264', 'vp9', 'av1']);
-const ALLOWED_VIDEO_CONTAINERS = new Set(['mp4', 'webm']);
+const MAX_JSON_BODY_BYTES = 64 * 1024;
+
+function isSafeHttpUrl(raw) {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isTimeoutError(error) {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError')
+  );
+}
 
 function extractVideoId(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
@@ -63,16 +87,43 @@ function sendJson(res, status, payload) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.end(JSON.stringify(payload));
 }
 
 async function readJsonBody(req) {
   if (req.body && typeof req.body === 'object') {
+    const serializedBytes = Buffer.byteLength(JSON.stringify(req.body), 'utf8');
+    if (serializedBytes > MAX_JSON_BODY_BYTES) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      err.code = 'PAYLOAD_TOO_LARGE';
+      throw err;
+    }
     return req.body;
   }
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_JSON_BODY_BYTES) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      err.code = 'PAYLOAD_TOO_LARGE';
+      throw err;
+    }
+    const trimmed = req.body.trim();
+    return trimmed ? JSON.parse(trimmed) : {};
+  }
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > MAX_JSON_BODY_BYTES) {
+      const err = new Error('Payload too large');
+      err.status = 413;
+      err.code = 'PAYLOAD_TOO_LARGE';
+      throw err;
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) {
@@ -103,8 +154,16 @@ async function handleGetMetadata(req, res) {
     upstream = await fetch(oembedUrl, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
     });
-  } catch {
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      sendJson(res, 504, {
+        error: 'Permintaan metadata YouTube melebihi batas waktu. Coba lagi.',
+        code: 'YOUTUBE_OEMBED_TIMEOUT',
+      });
+      return;
+    }
     sendJson(res, 502, {
       error: 'Gagal menghubungi layanan metadata YouTube. Coba beberapa saat lagi.',
       code: 'YOUTUBE_OEMBED_UNREACHABLE',
@@ -132,15 +191,20 @@ async function handleGetMetadata(req, res) {
     return;
   }
 
+  const fallbackThumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const rawThumbnail =
+    typeof data.thumbnail_url === 'string' ? data.thumbnail_url.trim() : '';
+  const thumbnailUrl = isSafeHttpUrl(rawThumbnail)
+    ? rawThumbnail
+    : fallbackThumbnail;
+
   sendJson(res, 200, {
     ok: true,
     videoId,
     url: canonicalUrl,
     title: String(data.title || 'Video YouTube'),
     authorName: String(data.author_name || 'Kanal YouTube'),
-    thumbnailUrl: String(
-      data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
-    ),
+    thumbnailUrl,
   });
 }
 
@@ -148,7 +212,14 @@ async function handlePostDownload(req, res) {
   let body;
   try {
     body = await readJsonBody(req);
-  } catch {
+  } catch (error) {
+    if (error && (error.status === 413 || error.code === 'PAYLOAD_TOO_LARGE')) {
+      sendJson(res, 413, {
+        error: 'Ukuran payload JSON melebihi batas maksimum.',
+        code: 'PAYLOAD_TOO_LARGE',
+      });
+      return;
+    }
     sendJson(res, 400, {
       error: 'Format body JSON tidak valid.',
       code: 'INVALID_JSON',
@@ -186,9 +257,6 @@ async function handlePostDownload(req, res) {
   const videoCodec = ALLOWED_VIDEO_CODECS.has(body.videoCodec)
     ? body.videoCodec
     : 'h264';
-  const videoContainer = ALLOWED_VIDEO_CONTAINERS.has(body.videoContainer)
-    ? body.videoContainer
-    : 'mp4';
   const muteAudio = Boolean(body.muteAudio);
   const disableMetadata = body.includeMetadata === false;
 
@@ -228,8 +296,16 @@ async function handlePostDownload(req, res) {
       method: 'POST',
       headers,
       body: JSON.stringify(cobaltPayload),
+      signal: AbortSignal.timeout(25000),
     });
-  } catch {
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      sendJson(res, 504, {
+        error: 'Permintaan ke mesin unduh YouTube melebihi batas waktu.',
+        code: 'YOUTUBE_ENGINE_TIMEOUT',
+      });
+      return;
+    }
     sendJson(res, 502, {
       error: 'Gagal terhubung ke mesin unduh YouTube (COBALT_API_URL).',
       code: 'YOUTUBE_ENGINE_UNREACHABLE',
@@ -266,7 +342,7 @@ async function handlePostDownload(req, res) {
     filename =
       typeof data.filename === 'string' && data.filename.trim()
         ? data.filename
-        : `youtube-${videoId}.${mode === 'mp3' ? audioFormat : videoContainer}`;
+        : `youtube-${videoId}.${mode === 'mp3' ? audioFormat : 'mp4'}`;
   } else if (
     data.status === 'picker' &&
     Array.isArray(data.picker) &&
@@ -274,7 +350,7 @@ async function handlePostDownload(req, res) {
     typeof data.picker[0].url === 'string'
   ) {
     downloadUrl = data.picker[0].url;
-    filename = `youtube-${videoId}.${mode === 'mp3' ? audioFormat : videoContainer}`;
+    filename = `youtube-${videoId}.${mode === 'mp3' ? audioFormat : 'mp4'}`;
   }
 
   if (!downloadUrl) {
@@ -285,10 +361,18 @@ async function handlePostDownload(req, res) {
     return;
   }
 
+  if (!isSafeHttpUrl(downloadUrl)) {
+    sendJson(res, 502, {
+      error: 'Mesin unduh YouTube mengembalikan tautan dengan protokol yang tidak aman.',
+      code: 'INVALID_UPSTREAM_URL',
+    });
+    return;
+  }
+
   const qualityLabel =
     mode === 'mp3'
       ? `${audioFormat.toUpperCase()} ${audioBitrate} kbps`
-      : `${videoResolution}p ${videoContainer.toUpperCase()} (${videoCodec.toUpperCase()})${muteAudio ? ' Tanpa Suara' : ''}`;
+      : `${videoResolution}p MP4 (${videoCodec.toUpperCase()})${muteAudio ? ' Tanpa Suara' : ''}`;
 
   sendJson(res, 200, {
     ok: true,

@@ -107,7 +107,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
             id={`category-search-${category.id}`}
             type="search"
             className="dashboard-centered-search"
-            placeholder={`Filter ${categoryTools.length} alat di kategori ${category.title}...`}
+            placeholder="Filter alat di kategori ini..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />

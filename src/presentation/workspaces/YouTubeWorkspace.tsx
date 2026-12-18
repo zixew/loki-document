@@ -6,7 +6,6 @@ import type {
   YouTubeMetadata,
   YouTubeMode,
   YouTubeVideoCodec,
-  YouTubeVideoContainer,
   YouTubeVideoResolution,
 } from '@/domain/entities/YouTubeMedia';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
@@ -54,10 +53,14 @@ const VIDEO_CODECS: Array<{ value: YouTubeVideoCodec; label: string }> = [
   { value: 'av1', label: 'AV1' },
 ];
 
-const VIDEO_CONTAINERS: Array<{ value: YouTubeVideoContainer; label: string }> = [
-  { value: 'mp4', label: 'MP4' },
-  { value: 'webm', label: 'WebM' },
-];
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   mode,
@@ -71,14 +74,10 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   const [audioFormat, setAudioFormat] = useState<YouTubeAudioFormat>('mp3');
   const [audioBitrate, setAudioBitrate] = useState<YouTubeAudioBitrate>('192');
   const [includeMetadata, setIncludeMetadata] = useState(true);
-  const [trimStart, setTrimStart] = useState('');
-  const [trimEnd, setTrimEnd] = useState('');
 
   const [videoResolution, setVideoResolution] =
     useState<YouTubeVideoResolution>('1080');
   const [videoCodec, setVideoCodec] = useState<YouTubeVideoCodec>('h264');
-  const [videoContainer, setVideoContainer] =
-    useState<YouTubeVideoContainer>('mp4');
   const [muteAudio, setMuteAudio] = useState(false);
 
   const [isDownloading, setIsDownloading] = useState(false);
@@ -92,7 +91,9 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   useEffect(() => {
     return () => {
       metadataAbortRef.current?.abort();
+      metadataAbortRef.current = null;
       downloadAbortRef.current?.abort();
+      downloadAbortRef.current = null;
     };
   }, []);
 
@@ -146,8 +147,8 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
     } finally {
       if (metadataAbortRef.current === controller) {
         metadataAbortRef.current = null;
+        setIsCheckingMetadata(false);
       }
-      setIsCheckingMetadata(false);
     }
   };
 
@@ -169,15 +170,12 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
               audioFormat,
               audioBitrate,
               includeMetadata,
-              trimStart: trimStart.trim() || undefined,
-              trimEnd: trimEnd.trim() || undefined,
             }
           : {
               url: urlInput,
               mode: 'mp4',
               videoResolution,
               videoCodec,
-              videoContainer,
               muteAudio,
             },
         controller.signal
@@ -195,13 +193,14 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
     } finally {
       if (downloadAbortRef.current === controller) {
         downloadAbortRef.current = null;
+        setIsDownloading(false);
       }
-      setIsDownloading(false);
     }
   };
 
   const handleCancelDownload = () => {
     downloadAbortRef.current?.abort();
+    downloadAbortRef.current = null;
     setIsDownloading(false);
   };
 
@@ -235,7 +234,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
             <p className="workspace-desc">
               {isMp3
                 ? 'Tempel tautan YouTube, periksa pratinjau video, lalu atur format audio dan bitrate sebelum mengunduh.'
-                : 'Tempel tautan YouTube, periksa pratinjau video, lalu pilih resolusi, codec, dan kontainer video.'}
+                : 'Tempel tautan YouTube, periksa pratinjau video, lalu pilih resolusi, codec, dan mode audio video.'}
             </p>
           </div>
         </div>
@@ -281,15 +280,21 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
               </p>
 
               <div className="workflow-result-actions">
-                <a
-                  href={downloadResult.downloadUrl}
-                  download={downloadResult.filename}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-primary workflow-download-btn"
-                >
-                  {isMp3 ? 'Unduh Berkas Audio' : 'Unduh Berkas Video'}
-                </a>
+                {isSafeHttpUrl(downloadResult.downloadUrl) ? (
+                  <a
+                    href={downloadResult.downloadUrl}
+                    download={downloadResult.filename}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary workflow-download-btn"
+                  >
+                    {isMp3 ? 'Unduh Berkas Audio' : 'Unduh Berkas Video'}
+                  </a>
+                ) : (
+                  <div className="error-banner" role="alert">
+                    Tautan unduhan tidak valid atau tidak aman. Silakan ulangi permintaan.
+                  </div>
+                )}
               </div>
 
               <div className="workflow-result-secondary">
@@ -315,7 +320,8 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 <div className="youtube-url-row">
                   <input
                     id="youtube-url-input"
-                    type="url"
+                    type="text"
+                    inputMode="url"
                     className="text-input youtube-url-input"
                     placeholder="https://www.youtube.com/watch?v=... atau https://youtu.be/..."
                     value={urlInput}
@@ -441,37 +447,6 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                     Menyematkan judul lagu, nama kanal, dan gambar sampul pada berkas audio jika didukung.
                   </p>
                 </div>
-
-                <div className="control-group">
-                  <label htmlFor="yt-trim-start" className="control-label">
-                    Potong Durasi: Mulai (opsional)
-                  </label>
-                  <input
-                    id="yt-trim-start"
-                    type="text"
-                    className="text-input"
-                    placeholder="00:15"
-                    value={trimStart}
-                    onChange={(e) => setTrimStart(e.target.value)}
-                  />
-                </div>
-
-                <div className="control-group">
-                  <label htmlFor="yt-trim-end" className="control-label">
-                    Potong Durasi: Selesai (opsional)
-                  </label>
-                  <input
-                    id="yt-trim-end"
-                    type="text"
-                    className="text-input"
-                    placeholder="02:30"
-                    value={trimEnd}
-                    onChange={(e) => setTrimEnd(e.target.value)}
-                  />
-                  <p className="control-help">
-                    Gunakan format MM:SS atau HH:MM:SS. Kosongkan untuk mengunduh durasi penuh.
-                  </p>
-                </div>
               </div>
             ) : (
               <div className="youtube-settings-grid">
@@ -520,27 +495,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                   </select>
                 </div>
 
-                <div className="control-group">
-                  <label htmlFor="yt-video-container" className="control-label">
-                    Kontainer Berkas
-                  </label>
-                  <select
-                    id="yt-video-container"
-                    className="select-input"
-                    value={videoContainer}
-                    onChange={(e) =>
-                      setVideoContainer(e.target.value as YouTubeVideoContainer)
-                    }
-                  >
-                    {VIDEO_CONTAINERS.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="control-group">
+                <div className="control-group youtube-settings-full">
                   <span className="control-label">Mode Audio</span>
                   <div
                     className="youtube-audio-mode"

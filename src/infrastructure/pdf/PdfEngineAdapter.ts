@@ -13,6 +13,7 @@ import type {
   SplitRange,
   TextToPdfOptions,
 } from '@/domain/entities/Document';
+import type { ExcelSheetData, ExcelToPdfOptions } from '@/domain/entities/OfficeTools';
 import { ConversionFailedError, InvalidFileError } from '@/domain/errors/DomainError';
 import type { IPdfEngine } from '@/domain/ports/Engines';
 import { ensurePdfJsWorker } from './PdfJsSetup';
@@ -312,10 +313,8 @@ export class PdfEngineAdapter implements IPdfEngine {
         throw new ConversionFailedError('Konteks kanvas 2D tidak tersedia untuk merender PDF.');
       }
 
-      if (format === 'jpg') {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       await page.render({
         canvas,
@@ -536,6 +535,219 @@ export class PdfEngineAdapter implements IPdfEngine {
     return pdfDoc.save();
   }
 
+  public async tablesToPdf(
+    title: string,
+    sheets: ExcelSheetData[],
+    options?: ExcelToPdfOptions
+  ): Promise<Uint8Array> {
+    const pdfDoc = await PDFDocument.create();
+    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const pageSize = options?.pageSize ?? 'a4';
+    const orientation = options?.orientation ?? 'landscape';
+    const baseW = pageSize === 'letter' ? LETTER_WIDTH : A4_WIDTH;
+    const baseH = pageSize === 'letter' ? LETTER_HEIGHT : A4_HEIGHT;
+    const pageW = orientation === 'landscape' ? baseH : baseW;
+    const pageH = orientation === 'landscape' ? baseW : baseH;
+
+    const marginX = 36;
+    const marginTop = 44;
+    const marginBottom = 46;
+    const contentWidth = pageW - marginX * 2;
+
+    const effectiveSheets: ExcelSheetData[] =
+      sheets.length > 0 ? sheets : [{ name: 'Sheet 1', rows: [['(Kosong)']] }];
+
+    const headerBg = rgb(0.95, 0.96, 0.95);
+    const totalBg = rgb(0.92, 0.96, 0.93);
+    const gridColor = rgb(0.81, 0.84, 0.87);
+    const inkColor = rgb(0.1, 0.09, 0.08);
+    const accentColor = rgb(0.72, 0.23, 0.14);
+
+    const fitCellLine = (
+      text: string,
+      maxW: number,
+      font: typeof regularFont,
+      size: number
+    ): string => {
+      const safe = sanitizeWinAnsi(text).trim();
+      if (!safe || maxW <= 0) {
+        return '';
+      }
+      if (font.widthOfTextAtSize(safe, size) <= maxW) {
+        return safe;
+      }
+      const ellipsis = '...';
+      const ellipsisW = font.widthOfTextAtSize(ellipsis, size);
+      if (ellipsisW > maxW) {
+        let lo = 0;
+        let hi = safe.length;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (font.widthOfTextAtSize(safe.slice(0, mid), size) <= maxW) {
+            lo = mid;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return safe.slice(0, lo);
+      }
+      let lo = 0;
+      let hi = safe.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (font.widthOfTextAtSize(`${safe.slice(0, mid)}${ellipsis}`, size) <= maxW) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      return lo > 0 ? `${safe.slice(0, lo)}${ellipsis}` : '';
+    };
+
+    for (const sheet of effectiveSheets) {
+      const rows = sheet.rows.length > 0 ? sheet.rows : [['(Kosong)']];
+      const colCount = Math.max(1, ...rows.map((r) => r.length));
+
+      // Compute proportional column widths from sample rows
+      const colWeights: number[] = Array.from({ length: colCount }, () => 6);
+      const sampleLimit = Math.min(rows.length, 60);
+      for (let r = 0; r < sampleLimit; r += 1) {
+        for (let c = 0; c < colCount; c += 1) {
+          const len = sanitizeWinAnsi(rows[r][c] ?? '').trim().length;
+          colWeights[c] = Math.max(colWeights[c], Math.min(34, len + 2));
+        }
+      }
+      const totalWeight = colWeights.reduce((sum, w) => sum + w, 0) || colCount;
+      const colWidths = colWeights.map((w) => (w / totalWeight) * contentWidth);
+
+      const fontSize = colCount > 8 ? 7.5 : colCount > 5 ? 8.5 : 9.5;
+      const rowHeight = Math.round(fontSize * 2.15);
+
+      const startSheetPage = (continued: boolean) => {
+        const page = pdfDoc.addPage([pageW, pageH]);
+        let y = pageH - marginTop;
+
+        const headingText = fitCellLine(
+          `${title || 'Spreadsheet'} - ${sheet.name}${continued ? ' (Lanjutan)' : ''}`,
+          contentWidth,
+          boldFont,
+          13
+        );
+        if (headingText) {
+          page.drawText(headingText, {
+            x: marginX,
+            y,
+            size: 13,
+            font: boldFont,
+            color: inkColor,
+          });
+        }
+        y -= 8;
+        page.drawLine({
+          start: { x: marginX, y },
+          end: { x: pageW - marginX, y },
+          thickness: 1,
+          color: accentColor,
+        });
+        y -= 14;
+        return { page, cursorY: y };
+      };
+
+      const drawRow = (
+        targetPage: ReturnType<PDFDocument['addPage']>,
+        topY: number,
+        cells: string[],
+        isHeader: boolean,
+        isTotal: boolean
+      ) => {
+        const bottomY = topY - rowHeight;
+        if (isHeader || isTotal) {
+          targetPage.drawRectangle({
+            x: marginX,
+            y: bottomY,
+            width: contentWidth,
+            height: rowHeight,
+            color: isHeader ? headerBg : totalBg,
+          });
+        }
+
+        const font = isHeader || isTotal ? boldFont : regularFont;
+        let xCursor = marginX;
+
+        for (let c = 0; c < colCount; c += 1) {
+          const colW = colWidths[c];
+          targetPage.drawRectangle({
+            x: xCursor,
+            y: bottomY,
+            width: colW,
+            height: rowHeight,
+            borderColor: gridColor,
+            borderWidth: 0.5,
+          });
+
+          const cellPadX = Math.min(5, Math.max(1.5, colW * 0.1));
+          const availW = Math.max(0, colW - cellPadX * 2);
+          const fitted = fitCellLine(
+            cells[c] ?? '',
+            availW,
+            font,
+            fontSize
+          );
+          if (fitted) {
+            targetPage.drawText(fitted, {
+              x: xCursor + cellPadX,
+              y: bottomY + (rowHeight - fontSize) / 2 + 1,
+              size: fontSize,
+              font,
+              color: inkColor,
+            });
+          }
+
+          xCursor += colW;
+        }
+      };
+
+      let { page, cursorY } = startSheetPage(false);
+      const headerRow = rows[0];
+
+      for (let r = 0; r < rows.length; r += 1) {
+        if (cursorY - rowHeight < marginBottom) {
+          const next = startSheetPage(true);
+          page = next.page;
+          cursorY = next.cursorY;
+          if (r > 0) {
+            drawRow(page, cursorY, headerRow, true, false);
+            cursorY -= rowHeight;
+          }
+        }
+
+        const isHeader = r === 0;
+        const firstCell = (rows[r][0] ?? '').trim().toLowerCase();
+        const isTotal =
+          !isHeader && /^(total|jumlah|grand total|subtotal)\b/i.test(firstCell);
+        drawRow(page, cursorY, rows[r], isHeader, isTotal);
+        cursorY -= rowHeight;
+      }
+    }
+
+    const totalPages = pdfDoc.getPageCount();
+    const allPages = pdfDoc.getPages();
+    for (let i = 0; i < totalPages; i += 1) {
+      const footerText = `LokiDocument  |  Halaman ${i + 1} dari ${totalPages}`;
+      allPages[i].drawText(footerText, {
+        x: marginX,
+        y: 22,
+        size: 8.5,
+        font: regularFont,
+        color: rgb(0.35, 0.32, 0.29),
+      });
+    }
+
+    return pdfDoc.save();
+  }
+
   public async applyEditsAndExport(
     sourceBytes: Uint8Array,
     pages: PdfPageItem[],
@@ -593,9 +805,9 @@ export class PdfEngineAdapter implements IPdfEngine {
           });
         } else if (ann.type === 'text') {
           const fontSize = ann.fontSize ?? 13;
-          const content = sanitizeWinAnsi(ann.text || 'Catatan Editorial');
+          const content = sanitizeWinAnsi(ann.text ?? 'Catatan Editorial').trim();
           const textColor = ANNOTATION_RGB[ann.color ?? 'ink'];
-          if (content.trim()) {
+          if (content) {
             targetPage.drawText(content, {
               x: pdfX,
               y: Math.max(16, pdfY - fontSize),
@@ -605,24 +817,26 @@ export class PdfEngineAdapter implements IPdfEngine {
             });
           }
         } else if (ann.type === 'signature') {
-          const sigText = sanitizeWinAnsi(ann.text || 'LokiDocument');
-          const sigSize = 22;
-          const drawY = Math.max(24, pdfY - sigSize);
-          const sigColor = ANNOTATION_RGB[ann.color ?? 'navy'];
-          targetPage.drawText(sigText, {
-            x: pdfX,
-            y: drawY,
-            size: sigSize,
-            font: timesItalic,
-            color: sigColor,
-          });
-          const textWidth = timesItalic.widthOfTextAtSize(sigText, sigSize);
-          targetPage.drawLine({
-            start: { x: pdfX, y: drawY - 4 },
-            end: { x: Math.min(width - 16, pdfX + textWidth + 8), y: drawY - 4 },
-            thickness: 1,
-            color: sigColor,
-          });
+          const sigText = sanitizeWinAnsi(ann.text ?? 'LokiDocument').trim();
+          if (sigText) {
+            const sigSize = 22;
+            const drawY = Math.max(24, pdfY - sigSize);
+            const sigColor = ANNOTATION_RGB[ann.color ?? 'navy'];
+            targetPage.drawText(sigText, {
+              x: pdfX,
+              y: drawY,
+              size: sigSize,
+              font: timesItalic,
+              color: sigColor,
+            });
+            const textWidth = timesItalic.widthOfTextAtSize(sigText, sigSize);
+            targetPage.drawLine({
+              start: { x: pdfX, y: drawY - 4 },
+              end: { x: Math.min(width - 16, pdfX + textWidth + 8), y: drawY - 4 },
+              thickness: 1,
+              color: sigColor,
+            });
+          }
         }
       }
     }

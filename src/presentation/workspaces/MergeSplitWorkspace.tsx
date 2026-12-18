@@ -54,6 +54,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
     };
   }, []);
 
@@ -315,6 +316,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           ref={mergeInputRef}
           type="file"
           className="file-input-hidden"
+          aria-hidden="true"
+          tabIndex={-1}
           multiple
           accept=".pdf,application/pdf"
           onChange={(e) => {
@@ -329,6 +332,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           ref={splitInputRef}
           type="file"
           className="file-input-hidden"
+          aria-hidden="true"
+          tabIndex={-1}
           accept=".pdf,application/pdf"
           onChange={(e) => {
             const file = e.target.files?.[0];

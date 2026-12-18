@@ -44,6 +44,13 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (motionPaused && rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, [motionPaused]);
+
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (motionPaused) {
       return;

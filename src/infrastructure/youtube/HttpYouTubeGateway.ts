@@ -12,6 +12,19 @@ const DEFAULT_YOUTUBE_ENDPOINT =
     import.meta.env.VITE_YOUTUBE_API_URL) ||
   '/api/youtube';
 
+function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 function buildFallbackQualityLabel(request: YouTubeDownloadRequest): string {
   if (request.mode === 'mp3') {
     const format = (request.audioFormat ?? 'mp3').toUpperCase();
@@ -19,9 +32,8 @@ function buildFallbackQualityLabel(request: YouTubeDownloadRequest): string {
     return `${format} ${bitrate} kbps`;
   }
   const resolution = request.videoResolution ?? '1080';
-  const container = (request.videoContainer ?? 'mp4').toUpperCase();
   const codec = (request.videoCodec ?? 'h264').toUpperCase();
-  return `${resolution}p ${container} (${codec})`;
+  return `${resolution}p MP4 (${codec})${request.muteAudio ? ' Tanpa Suara' : ''}`;
 }
 
 export class HttpYouTubeGateway implements IYouTubeGateway {
@@ -63,12 +75,20 @@ export class HttpYouTubeGateway implements IYouTubeGateway {
       );
     }
 
+    const videoId = String(parsed.videoId ?? '');
+    const rawThumbnail = String(parsed.thumbnailUrl ?? '').trim();
+    const thumbnailUrl = isSafeHttpUrl(rawThumbnail)
+      ? rawThumbnail
+      : videoId
+      ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+      : '';
+
     return {
-      videoId: String(parsed.videoId ?? ''),
+      videoId,
       url: String(parsed.url ?? url),
       title: String(parsed.title ?? ''),
       authorName: String(parsed.authorName ?? ''),
-      thumbnailUrl: String(parsed.thumbnailUrl ?? ''),
+      thumbnailUrl,
     };
   }
 
@@ -115,10 +135,15 @@ export class HttpYouTubeGateway implements IYouTubeGateway {
       );
     }
 
+    if (!isSafeHttpUrl(downloadUrl)) {
+      throw new DomainError(
+        'INVALID_DOWNLOAD_URL',
+        'Server mengembalikan tautan unduhan dengan protokol yang tidak aman.'
+      );
+    }
+
     const defaultExt =
-      request.mode === 'mp3'
-        ? request.audioFormat ?? 'mp3'
-        : request.videoContainer ?? 'mp4';
+      request.mode === 'mp3' ? request.audioFormat ?? 'mp3' : 'mp4';
 
     return {
       downloadUrl,

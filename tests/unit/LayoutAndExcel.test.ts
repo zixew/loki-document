@@ -315,6 +315,7 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
       renderPageThumbnail: vi.fn(async () => ''),
       imagesToPdf: (imgs) => realPdf.imagesToPdf(imgs),
       textToPdf: (t, p) => realPdf.textToPdf(t, p),
+      tablesToPdf: (t, s, o) => realPdf.tablesToPdf(t, s, o),
       applyEditsAndExport: (s, p, a) => realPdf.applyEditsAndExport(s, p, a),
       mergePdfs: (f) => realPdf.mergePdfs(f),
       splitPdf: (b, r) => realPdf.splitPdf(b, r),

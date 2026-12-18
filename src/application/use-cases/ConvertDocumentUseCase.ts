@@ -738,7 +738,22 @@ export class ConvertDocumentUseCase {
     signal?: AbortSignal
   ): Promise<ConversionResult> {
     const file = request.inputs[0];
-    const ext = getExtension(file.name);
+    let ext = getExtension(file.name);
+    if (!ext) {
+      const mime = (file.mimeType || '').toLowerCase();
+      if (
+        mime ===
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      ) {
+        ext = 'docx';
+      } else if (mime === 'text/markdown' || mime === 'text/x-markdown') {
+        ext = 'md';
+      } else if (mime === 'application/rtf' || mime === 'text/rtf') {
+        ext = 'rtf';
+      } else if (mime.startsWith('text/plain')) {
+        ext = 'txt';
+      }
+    }
     const allowedExt = new Set(['docx', 'txt', 'md', 'rtf']);
 
     if (!allowedExt.has(ext)) {

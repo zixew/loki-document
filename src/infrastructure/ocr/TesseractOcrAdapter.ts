@@ -65,8 +65,21 @@ export class TesseractOcrAdapter implements IOcrEngine {
       },
     });
 
+    let terminated = false;
+    const terminateOnce = async () => {
+      if (terminated) {
+        return;
+      }
+      terminated = true;
+      try {
+        await worker.terminate();
+      } catch {
+        // Ignore teardown errors when worker was already aborted
+      }
+    };
+
     const handleAbort = () => {
-      void worker.terminate();
+      void terminateOnce();
     };
 
     if (signal) {
@@ -124,6 +137,30 @@ export class TesseractOcrAdapter implements IOcrEngine {
         }
       }
 
+      if (includeBlocks && items.length === 0 && plainText.trim().length > 0) {
+        const lines = plainText
+          .replace(/\r\n/g, '\n')
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0);
+        lines.forEach((line, idx) => {
+          const y = 48 + idx * 18;
+          const width = Math.min(515, Math.max(40, line.length * 6));
+          maxRight = Math.max(maxRight, 40 + width);
+          maxBottom = Math.max(maxBottom, y + 12);
+          items.push({
+            text: line,
+            x: 40,
+            y,
+            width,
+            height: 12,
+            fontSize: 11,
+            isBold: false,
+            isItalic: false,
+          });
+        });
+      }
+
       const pngSize = readPngSize(imageBytes);
       const pageWidth = pngSize?.width ?? Math.max(595, Math.ceil(maxRight + 40));
       const pageHeight = pngSize?.height ?? Math.max(842, Math.ceil(maxBottom + 40));
@@ -147,7 +184,7 @@ export class TesseractOcrAdapter implements IOcrEngine {
       if (signal) {
         signal.removeEventListener('abort', handleAbort);
       }
-      await worker.terminate();
+      await terminateOnce();
     }
   }
 }

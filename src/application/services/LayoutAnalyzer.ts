@@ -284,15 +284,31 @@ function buildTableBlock(
     return Math.max(contentW, 48);
   });
   const totalRawWidth = rawWidths.reduce((sum, w) => sum + w, 0) || 1;
+  const minPct = Math.max(1, Math.min(8, Math.floor(100 / colCount)));
   const columnWidthsPct = rawWidths.map((w) =>
-    Math.max(8, Math.round((w / totalRawWidth) * 100))
+    Math.max(minPct, Math.round((w / totalRawWidth) * 100))
   );
-  const sumPct = columnWidthsPct.reduce((sum, w) => sum + w, 0);
-  if (columnWidthsPct.length > 0 && sumPct !== 100) {
-    columnWidthsPct[columnWidthsPct.length - 1] = Math.max(
-      8,
-      columnWidthsPct[columnWidthsPct.length - 1] + (100 - sumPct)
-    );
+  let diff = 100 - columnWidthsPct.reduce((sum, w) => sum + w, 0);
+  if (columnWidthsPct.length > 0 && diff !== 0) {
+    let guard = 0;
+    while (diff !== 0 && guard < 1000) {
+      guard += 1;
+      let progressed = false;
+      for (let idx = columnWidthsPct.length - 1; idx >= 0 && diff !== 0; idx -= 1) {
+        if (diff > 0) {
+          columnWidthsPct[idx] += 1;
+          diff -= 1;
+          progressed = true;
+        } else if (columnWidthsPct[idx] > minPct) {
+          columnWidthsPct[idx] -= 1;
+          diff += 1;
+          progressed = true;
+        }
+      }
+      if (!progressed) {
+        break;
+      }
+    }
   }
 
   return {

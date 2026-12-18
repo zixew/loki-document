@@ -106,6 +106,7 @@ function createRealPdfEngineWithRenderStub(
     renderPageThumbnail: vi.fn(async () => 'data:image/png;base64,iVBORw0KGgo='),
     imagesToPdf: (imgs) => real.imagesToPdf(imgs),
     textToPdf: (t, p) => real.textToPdf(t, p),
+    tablesToPdf: (t, s, o) => real.tablesToPdf(t, s, o),
     applyEditsAndExport: (s, p, a) => real.applyEditsAndExport(s, p, a),
     mergePdfs: (f) => real.mergePdfs(f),
     splitPdf: (b, r) => real.splitPdf(b, r),

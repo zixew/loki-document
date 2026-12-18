@@ -14,8 +14,6 @@ export type YouTubeVideoResolution =
 
 export type YouTubeVideoCodec = 'h264' | 'vp9' | 'av1';
 
-export type YouTubeVideoContainer = 'mp4' | 'webm';
-
 export interface YouTubeMetadata {
   videoId: string;
   url: string;
@@ -30,11 +28,8 @@ export interface YouTubeDownloadRequest {
   audioFormat?: YouTubeAudioFormat;
   audioBitrate?: YouTubeAudioBitrate;
   includeMetadata?: boolean;
-  trimStart?: string;
-  trimEnd?: string;
   videoResolution?: YouTubeVideoResolution;
   videoCodec?: YouTubeVideoCodec;
-  videoContainer?: YouTubeVideoContainer;
   muteAudio?: boolean;
 }
 

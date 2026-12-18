@@ -10,6 +10,10 @@ export type CategoryRoutePath =
   | '/kategori/gambar'
   | '/kategori/youtube';
 
+export type WordToolMode = 'merge' | 'to-text' | 'to-html' | 'from-markdown';
+
+export type ExcelToolMode = 'to-csv' | 'from-csv' | 'to-pdf' | 'merge';
+
 export type RoutePath =
   | '/'
   | CategoryRoutePath
@@ -25,6 +29,14 @@ export type RoutePath =
   | '/pisah-pdf'
   | '/youtube-to-mp3'
   | '/youtube-to-mp4'
+  | '/gabung-word'
+  | '/word-to-text'
+  | '/word-to-html'
+  | '/text-to-word'
+  | '/excel-to-csv'
+  | '/csv-to-excel'
+  | '/excel-to-pdf'
+  | '/gabung-excel'
   | '/bantuan';
 
 export type RouteDefinition =
@@ -55,6 +67,26 @@ export type RouteDefinition =
       path: '/youtube-to-mp3' | '/youtube-to-mp4';
       kind: 'youtube';
       mode: YouTubeMode;
+      title: string;
+    }
+  | {
+      path:
+        | '/gabung-word'
+        | '/word-to-text'
+        | '/word-to-html'
+        | '/text-to-word';
+      kind: 'word-tool';
+      mode: WordToolMode;
+      title: string;
+    }
+  | {
+      path:
+        | '/excel-to-csv'
+        | '/csv-to-excel'
+        | '/excel-to-pdf'
+        | '/gabung-excel';
+      kind: 'excel-tool';
+      mode: ExcelToolMode;
       title: string;
     }
   | { path: '/bantuan'; kind: 'support'; title: string };
@@ -163,6 +195,54 @@ export const ROUTES: readonly RouteDefinition[] = [
     kind: 'youtube',
     mode: 'mp4',
     title: 'YouTube ke MP4 | LokiDocument',
+  },
+  {
+    path: '/gabung-word',
+    kind: 'word-tool',
+    mode: 'merge',
+    title: 'Gabung Word (.docx) | LokiDocument',
+  },
+  {
+    path: '/word-to-text',
+    kind: 'word-tool',
+    mode: 'to-text',
+    title: 'Word ke Teks & Markdown | LokiDocument',
+  },
+  {
+    path: '/word-to-html',
+    kind: 'word-tool',
+    mode: 'to-html',
+    title: 'Word ke HTML | LokiDocument',
+  },
+  {
+    path: '/text-to-word',
+    kind: 'word-tool',
+    mode: 'from-markdown',
+    title: 'Teks / Markdown ke Word | LokiDocument',
+  },
+  {
+    path: '/excel-to-csv',
+    kind: 'excel-tool',
+    mode: 'to-csv',
+    title: 'Excel ke CSV & JSON | LokiDocument',
+  },
+  {
+    path: '/csv-to-excel',
+    kind: 'excel-tool',
+    mode: 'from-csv',
+    title: 'CSV / JSON ke Excel | LokiDocument',
+  },
+  {
+    path: '/excel-to-pdf',
+    kind: 'excel-tool',
+    mode: 'to-pdf',
+    title: 'Excel ke PDF | LokiDocument',
+  },
+  {
+    path: '/gabung-excel',
+    kind: 'excel-tool',
+    mode: 'merge',
+    title: 'Gabung Excel (.xlsx) | LokiDocument',
   },
   {
     path: '/bantuan',

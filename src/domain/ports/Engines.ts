@@ -11,6 +11,11 @@ import type {
   StructuredPage,
   TextToPdfOptions,
 } from '../entities/Document';
+import type {
+  ExcelSheetData,
+  ExcelToPdfOptions,
+  ExcelWorkbookData,
+} from '../entities/OfficeTools';
 
 export interface IPdfEngine {
   getPageCount(bytes: Uint8Array): Promise<number>;
@@ -36,6 +41,11 @@ export interface IPdfEngine {
     title: string,
     paragraphs: string[],
     options?: TextToPdfOptions
+  ): Promise<Uint8Array>;
+  tablesToPdf(
+    title: string,
+    sheets: ExcelSheetData[],
+    options?: ExcelToPdfOptions
   ): Promise<Uint8Array>;
   applyEditsAndExport(
     sourceBytes: Uint8Array,
@@ -65,10 +75,18 @@ export interface IDocxEngine {
   generateDocx(title: string, pagesText: string[]): Promise<Uint8Array>;
   generateStructuredDocx(title: string, pages: StructuredPage[]): Promise<Uint8Array>;
   extractTextFromDocx(bytes: Uint8Array): Promise<string>;
+  extractHtmlFromDocx(bytes: Uint8Array): Promise<string>;
+  generateDocxFromMarkdown(title: string, markdown: string): Promise<Uint8Array>;
+  mergeDocxFiles(
+    files: Array<{ name: string; bytes: Uint8Array }>,
+    insertPageBreaks: boolean
+  ): Promise<Uint8Array>;
 }
 
 export interface IXlsxEngine {
   generateXlsx(title: string, pages: StructuredPage[]): Promise<Uint8Array>;
+  readXlsx(bytes: Uint8Array): Promise<ExcelWorkbookData>;
+  generateXlsxFromSheets(sheets: ExcelSheetData[]): Promise<Uint8Array>;
 }
 
 export interface IArchiveEngine {

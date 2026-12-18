@@ -41,6 +41,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const isMountedRef = useRef(true);
+  const loadRequestIdRef = useRef(0);
+  const exportRequestIdRef = useRef(0);
 
   const [fileName, setFileName] = useState<string>('');
   const [sourceBytes, setSourceBytes] = useState<Uint8Array | null>(null);
@@ -117,13 +120,24 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     };
   }, [sourceBytes, selectedPage]);
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const openPdfBytes = async (name: string, bytes: Uint8Array) => {
+    const requestId = ++loadRequestIdRef.current;
     setIsLoadingDoc(true);
     setErrorMessage('');
     clearExportOutput();
 
     try {
       const loaded = await container.editPdfUseCase.loadDocument(name, bytes);
+      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) {
+        return;
+      }
       setFileName(loaded.fileName);
       setSourceBytes(loaded.sourceBytes);
       setPages(loaded.pages);
@@ -133,21 +147,32 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setZoom(1);
       setTool('select');
     } catch (err) {
+      if (!isMountedRef.current || loadRequestIdRef.current !== requestId) {
+        return;
+      }
       setErrorMessage(
         err instanceof DomainError
           ? err.message
           : 'Gagal memuat dokumen PDF ke editor.'
       );
     } finally {
-      setIsLoadingDoc(false);
+      if (isMountedRef.current && loadRequestIdRef.current === requestId) {
+        setIsLoadingDoc(false);
+      }
     }
   };
 
   const handleFileChange = async (file: File) => {
     try {
       const docInput = await readFileToDocumentInput(file);
+      if (!isMountedRef.current) {
+        return;
+      }
       await openPdfBytes(docInput.name, docInput.bytes);
     } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
       setErrorMessage(
         err instanceof Error ? err.message : 'Gagal membaca berkas PDF.'
       );
@@ -159,8 +184,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setErrorMessage('');
     try {
       const sample = await container.createSamplePdfUseCase.execute('laporan');
+      if (!isMountedRef.current) {
+        return;
+      }
       await openPdfBytes(sample.name, sample.bytes);
     } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
       setErrorMessage(
         err instanceof Error ? err.message : 'Gagal membuat berkas contoh PDF.'
       );
@@ -308,6 +339,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     if (!sourceBytes || pages.length === 0) {
       return;
     }
+    const requestId = ++exportRequestIdRef.current;
     setIsExporting(true);
     setErrorMessage('');
     clearExportOutput();
@@ -319,15 +351,23 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         pages,
         annotations
       );
+      if (!isMountedRef.current || exportRequestIdRef.current !== requestId) {
+        return;
+      }
       setExportedArtifact(artifact);
     } catch (err) {
+      if (!isMountedRef.current || exportRequestIdRef.current !== requestId) {
+        return;
+      }
       setErrorMessage(
         err instanceof DomainError
           ? err.message
           : 'Gagal mengekspor dokumen PDF hasil suntingan.'
       );
     } finally {
-      setIsExporting(false);
+      if (isMountedRef.current && exportRequestIdRef.current === requestId) {
+        setIsExporting(false);
+      }
     }
   };
 
@@ -374,6 +414,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             ref={fileInputRef}
             type="file"
             className="file-input-hidden"
+            aria-hidden="true"
+            tabIndex={-1}
             accept=".pdf,application/pdf"
             onChange={(e) => {
               const file = e.target.files?.[0];

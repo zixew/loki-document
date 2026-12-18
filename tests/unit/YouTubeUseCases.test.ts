@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { YouTubeUrlParser } from '@/application/services/YouTubeUrlParser';
 import { FetchYouTubeMetadataUseCase } from '@/application/use-cases/FetchYouTubeMetadataUseCase';
 import { RequestYouTubeDownloadUseCase } from '@/application/use-cases/RequestYouTubeDownloadUseCase';
@@ -7,8 +7,9 @@ import type {
   YouTubeDownloadResult,
   YouTubeMetadata,
 } from '@/domain/entities/YouTubeMedia';
-import { InvalidFileError } from '@/domain/errors/DomainError';
+import { DomainError, InvalidFileError } from '@/domain/errors/DomainError';
 import type { IYouTubeGateway } from '@/domain/ports/YouTubePort';
+import { HttpYouTubeGateway } from '@/infrastructure/youtube/HttpYouTubeGateway';
 
 function createMockGateway(): IYouTubeGateway {
   return {
@@ -25,7 +26,7 @@ function createMockGateway(): IYouTubeGateway {
         filename:
           req.mode === 'mp3'
             ? `audio.${req.audioFormat ?? 'mp3'}`
-            : `video.${req.videoContainer ?? 'mp4'}`,
+            : 'video.mp4',
         mode: req.mode,
         qualityLabel:
           req.mode === 'mp3'
@@ -102,7 +103,7 @@ describe('FetchYouTubeMetadataUseCase', () => {
 });
 
 describe('RequestYouTubeDownloadUseCase', () => {
-  it('validates trim timestamps and forwards normalized request on happy path', async () => {
+  it('normalizes YouTube URLs and forwards supported download settings', async () => {
     const gateway = createMockGateway();
     const useCase = new RequestYouTubeDownloadUseCase(gateway);
 
@@ -112,8 +113,6 @@ describe('RequestYouTubeDownloadUseCase', () => {
       audioFormat: 'mp3',
       audioBitrate: '320',
       includeMetadata: true,
-      trimStart: '00:15',
-      trimEnd: '01:45',
     });
 
     expect(gateway.requestDownload).toHaveBeenCalledWith(
@@ -122,44 +121,68 @@ describe('RequestYouTubeDownloadUseCase', () => {
         mode: 'mp3',
         audioFormat: 'mp3',
         audioBitrate: '320',
-        trimStart: '00:15',
-        trimEnd: '01:45',
+        includeMetadata: true,
       }),
       undefined
     );
     expect(result.downloadUrl).toBe('https://cdn.example.com/stream/audio.mp3');
   });
 
-  it('rejects malformed trim formats or trimEnd <= trimStart', async () => {
+  it('rejects invalid YouTube URLs before calling gateway', async () => {
     const gateway = createMockGateway();
     const useCase = new RequestYouTubeDownloadUseCase(gateway);
 
     await expect(
       useCase.execute({
-        url: 'https://youtu.be/dQw4w9WgXcQ',
-        mode: 'mp3',
-        trimStart: 'abc',
-      })
-    ).rejects.toThrow(InvalidFileError);
-
-    await expect(
-      useCase.execute({
-        url: 'https://youtu.be/dQw4w9WgXcQ',
-        mode: 'mp3',
-        trimStart: '02:00',
-        trimEnd: '01:30',
-      })
-    ).rejects.toThrow(InvalidFileError);
-
-    await expect(
-      useCase.execute({
-        url: 'https://youtu.be/dQw4w9WgXcQ',
-        mode: 'mp3',
-        trimStart: '01:00',
-        trimEnd: '01:00',
+        url: 'https://example.com/not-youtube',
+        mode: 'mp4',
+        videoResolution: '1080',
+        videoCodec: 'h264',
+        muteAudio: false,
       })
     ).rejects.toThrow(InvalidFileError);
 
     expect(gateway.requestDownload).not.toHaveBeenCalled();
+  });
+});
+
+describe('HttpYouTubeGateway security validation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('rejects javascript: downloadUrl responses with INVALID_DOWNLOAD_URL DomainError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            downloadUrl: 'javascript:alert(1)',
+            filename: 'evil.mp3',
+            mode: 'mp3',
+            qualityLabel: 'MP3 192 kbps',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    );
+
+    const gateway = new HttpYouTubeGateway('/api/youtube');
+    await expect(
+      gateway.requestDownload({
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        mode: 'mp3',
+      })
+    ).rejects.toMatchObject({
+      code: 'INVALID_DOWNLOAD_URL',
+    });
+
+    await expect(
+      gateway.requestDownload({
+        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        mode: 'mp3',
+      })
+    ).rejects.toBeInstanceOf(DomainError);
   });
 });

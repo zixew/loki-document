@@ -205,6 +205,7 @@ describe('Regression & Edge Cases', () => {
         renderPageThumbnail: vi.fn(async () => ''),
         imagesToPdf: vi.fn(),
         textToPdf: vi.fn(),
+        tablesToPdf: vi.fn(),
         applyEditsAndExport: vi.fn(),
         mergePdfs: vi.fn(),
         splitPdf: vi.fn(),
