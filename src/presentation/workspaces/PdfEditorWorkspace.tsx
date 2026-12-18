@@ -547,19 +547,24 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       return;
     }
 
+    const padY = Math.max(0.004, item.height * 0.2);
+    const coverY = Math.max(0, item.y - padY);
+    const coverH = Math.min(0.3, item.height + padY * 1.6);
+    const coverW = Math.min(0.98 - item.x, Math.max(item.width + 0.08, 0.22));
+
     const newEdit: PdfAnnotation = {
       id: `ann-edit-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       pageId: selectedPage.id,
       type: 'text-edit',
       x: item.x,
-      y: item.y,
-      width: Math.max(0.08, item.width + 0.02),
-      height: Math.max(0.024, item.height + 0.006),
+      y: coverY,
+      width: coverW,
+      height: coverH,
       originalRect: {
         x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.height,
+        y: coverY,
+        width: Math.min(0.98 - item.x, item.width + 0.015),
+        height: coverH,
       },
       coverColorHex: '#FFFFFF',
       text: item.text,
@@ -871,6 +876,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     e.stopPropagation();
     const pt = getNormalizedPoint(e.clientX, e.clientY);
     if (!pt) return;
+    if (canvasRef.current && typeof canvasRef.current.setPointerCapture === 'function') {
+      try {
+        canvasRef.current.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable in synthetic events
+      }
+    }
     setSelectedAnnotationId(ann.id);
     moveResizeRef.current = {
       mode,
@@ -1463,7 +1475,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     ref={canvasRef}
                     className={`editor-page-canvas ${canvasCursorClass}`}
                     style={{
-                      width: `${Math.round(520 * zoom)}px`,
+                      width: zoom <= 1 ? '100%' : `${Math.round(520 * zoom)}px`,
+                      maxWidth: zoom <= 1 ? `${Math.round(520 * zoom)}px` : 'none',
                       transform:
                         selectedPage.rotation !== 0
                           ? `rotate(${selectedPage.rotation}deg)`
@@ -1658,7 +1671,11 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                       const isEditing = ann.id === editingAnnotationId;
                       const inkHex = resolveInkHex(ann.color, ann.colorHex);
                       const fontCss = FONT_CSS_MAP[ann.fontFamily ?? 'helvetica'];
-                      const scaledFontPx = Math.max(9, Math.round((ann.fontSize ?? 12) * zoom));
+                      const renderedCanvasW = canvasRef.current?.clientWidth || 520 * zoom;
+                      const scaledFontPx = Math.max(
+                        8,
+                        Math.round((ann.fontSize ?? 12) * (renderedCanvasW / 595))
+                      );
 
                       const boxX =
                         ann.type === 'line' || ann.type === 'arrow'
