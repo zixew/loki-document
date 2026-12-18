@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { useRouter } from './hooks/useRouter';
+import { CategoryWorkspace } from './workspaces/CategoryWorkspace';
 import { ConvertWorkspace } from './workspaces/ConvertWorkspace';
 import { DashboardWorkspace } from './workspaces/DashboardWorkspace';
 import { MergeSplitWorkspace } from './workspaces/MergeSplitWorkspace';
 import { PdfEditorWorkspace } from './workspaces/PdfEditorWorkspace';
 import { SupportWorkspace } from './workspaces/SupportWorkspace';
+import { YouTubeWorkspace } from './workspaces/YouTubeWorkspace';
 
 function getInitialReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -63,6 +65,14 @@ export const App: React.FC = () => {
             onNavigate={navigate}
           />
         )}
+        {route.kind === 'category' && (
+          <CategoryWorkspace
+            key={route.categoryId}
+            categoryId={route.categoryId}
+            motionPaused={motionPaused}
+            onNavigate={navigate}
+          />
+        )}
         {route.kind === 'convert' && (
           <ConvertWorkspace
             key={route.format}
@@ -91,6 +101,14 @@ export const App: React.FC = () => {
             mode="split"
             motionPaused={motionPaused}
             onBackHome={() => navigate('/')}
+          />
+        )}
+        {route.kind === 'youtube' && (
+          <YouTubeWorkspace
+            key={route.mode}
+            mode={route.mode}
+            motionPaused={motionPaused}
+            onBackCategory={() => navigate('/kategori/youtube')}
           />
         )}
         {route.kind === 'support' && (

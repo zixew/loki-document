@@ -1,7 +1,18 @@
 import type { ConversionFormat } from '@/domain/entities/Document';
+import type { YouTubeMode } from '@/domain/entities/YouTubeMedia';
+
+export type CategoryId = 'pdf' | 'word' | 'excel' | 'gambar' | 'youtube';
+
+export type CategoryRoutePath =
+  | '/kategori/pdf'
+  | '/kategori/word'
+  | '/kategori/excel'
+  | '/kategori/gambar'
+  | '/kategori/youtube';
 
 export type RoutePath =
   | '/'
+  | CategoryRoutePath
   | '/pdf-to-word'
   | '/pdf-to-excel'
   | '/pdf-to-png'
@@ -12,10 +23,18 @@ export type RoutePath =
   | '/editor-pdf'
   | '/gabung-pdf'
   | '/pisah-pdf'
+  | '/youtube-to-mp3'
+  | '/youtube-to-mp4'
   | '/bantuan';
 
 export type RouteDefinition =
   | { path: '/'; kind: 'dashboard'; title: string }
+  | {
+      path: CategoryRoutePath;
+      kind: 'category';
+      categoryId: CategoryId;
+      title: string;
+    }
   | {
       path:
         | '/pdf-to-word'
@@ -32,6 +51,12 @@ export type RouteDefinition =
   | { path: '/editor-pdf'; kind: 'editor'; title: string }
   | { path: '/gabung-pdf'; kind: 'merge'; title: string }
   | { path: '/pisah-pdf'; kind: 'split'; title: string }
+  | {
+      path: '/youtube-to-mp3' | '/youtube-to-mp4';
+      kind: 'youtube';
+      mode: YouTubeMode;
+      title: string;
+    }
   | { path: '/bantuan'; kind: 'support'; title: string };
 
 export const ROUTES: readonly RouteDefinition[] = [
@@ -39,6 +64,36 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/',
     kind: 'dashboard',
     title: 'LokiDocument | Studio Dokumen Lokal',
+  },
+  {
+    path: '/kategori/pdf',
+    kind: 'category',
+    categoryId: 'pdf',
+    title: 'Kategori PDF | LokiDocument',
+  },
+  {
+    path: '/kategori/word',
+    kind: 'category',
+    categoryId: 'word',
+    title: 'Kategori Word & Teks | LokiDocument',
+  },
+  {
+    path: '/kategori/excel',
+    kind: 'category',
+    categoryId: 'excel',
+    title: 'Kategori Excel | LokiDocument',
+  },
+  {
+    path: '/kategori/gambar',
+    kind: 'category',
+    categoryId: 'gambar',
+    title: 'Kategori Gambar | LokiDocument',
+  },
+  {
+    path: '/kategori/youtube',
+    kind: 'category',
+    categoryId: 'youtube',
+    title: 'Kategori YouTube | LokiDocument',
   },
   {
     path: '/pdf-to-word',
@@ -96,6 +151,18 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/pisah-pdf',
     kind: 'split',
     title: 'Pisah Halaman PDF | LokiDocument',
+  },
+  {
+    path: '/youtube-to-mp3',
+    kind: 'youtube',
+    mode: 'mp3',
+    title: 'YouTube ke MP3 | LokiDocument',
+  },
+  {
+    path: '/youtube-to-mp4',
+    kind: 'youtube',
+    mode: 'mp4',
+    title: 'YouTube ke MP4 | LokiDocument',
   },
   {
     path: '/bantuan',

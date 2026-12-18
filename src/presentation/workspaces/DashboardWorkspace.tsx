@@ -1,5 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
+import { ToolIcon } from '../components/ToolIcons';
+import { ToolMenuCard } from '../components/ToolMenuCard';
+import {
+  EXTENSION_CATEGORIES,
+  getToolsByCategory,
+  TOOL_CATALOG,
+  type ExtensionCategoryItem,
+} from '../data/toolCatalog';
 import type { RoutePath } from '../routing/routes';
 
 interface DashboardWorkspaceProps {
@@ -7,146 +14,16 @@ interface DashboardWorkspaceProps {
   onNavigate: (path: RoutePath) => void;
 }
 
-type ToolCategory = 'all' | 'from-pdf' | 'to-pdf' | 'edit-organize';
-
-interface ToolCardItem {
-  id: ToolIconId;
-  path: RoutePath;
-  tintKey:
-    | 'word'
-    | 'excel'
-    | 'png'
-    | 'jpg'
-    | 'webp'
-    | 'pdf'
-    | 'text'
-    | 'editor'
-    | 'merge'
-    | 'split';
-  category: Exclude<ToolCategory, 'all'>;
-  title: string;
-  description: string;
-  keywords: string[];
-}
-
-const TOOL_CATALOG: ToolCardItem[] = [
-  {
-    id: 'pdf-to-docx',
-    path: '/pdf-to-word',
-    tintKey: 'word',
-    category: 'from-pdf',
-    title: 'PDF ke Word',
-    description:
-      'Ubah PDF dan dokumen hasil pindai OCR menjadi berkas Word (.docx) yang siap disunting.',
-    keywords: ['pdf', 'word', 'docx', 'ocr', 'pindai', 'teks'],
-  },
-  {
-    id: 'pdf-to-xlsx',
-    path: '/pdf-to-excel',
-    tintKey: 'excel',
-    category: 'from-pdf',
-    title: 'PDF ke Excel',
-    description:
-      'Ekstrak tabel dan kolom angka dari PDF atau pindai OCR ke lembar kerja Excel (.xlsx).',
-    keywords: ['pdf', 'excel', 'xlsx', 'spreadsheet', 'tabel', 'ocr', 'faktur'],
-  },
-  {
-    id: 'pdf-to-png',
-    path: '/pdf-to-png',
-    tintKey: 'png',
-    category: 'from-pdf',
-    title: 'PDF ke PNG',
-    description:
-      'Render setiap halaman PDF menjadi gambar PNG tajam pada 72, 150, atau 300 DPI.',
-    keywords: ['pdf', 'png', 'gambar', 'dpi', 'render'],
-  },
-  {
-    id: 'pdf-to-jpg',
-    path: '/pdf-to-jpg',
-    tintKey: 'jpg',
-    category: 'from-pdf',
-    title: 'PDF ke JPG',
-    description:
-      'Ekspor halaman PDF menjadi berkas JPG dengan pengaturan resolusi DPI dan kompresi.',
-    keywords: ['pdf', 'jpg', 'jpeg', 'gambar', 'kompresi'],
-  },
-  {
-    id: 'pdf-to-webp',
-    path: '/pdf-to-webp',
-    tintKey: 'webp',
-    category: 'from-pdf',
-    title: 'PDF ke WebP',
-    description:
-      'Konversi halaman PDF ke gambar WebP ringan untuk distribusi web dengan kualitas terukur.',
-    keywords: ['pdf', 'webp', 'gambar', 'web', 'ringan'],
-  },
-  {
-    id: 'images-to-pdf',
-    path: '/images-to-pdf',
-    tintKey: 'pdf',
-    category: 'to-pdf',
-    title: 'Gambar ke PDF',
-    description:
-      'Susun foto PNG, JPG, atau WebP ke satu PDF dengan ukuran kertas, orientasi, dan margin.',
-    keywords: ['gambar', 'foto', 'png', 'jpg', 'webp', 'pdf', 'kertas', 'margin'],
-  },
-  {
-    id: 'text-to-pdf',
-    path: '/text-to-pdf',
-    tintKey: 'text',
-    category: 'to-pdf',
-    title: 'Word / Teks ke PDF',
-    description:
-      'Tata ulang dokumen .docx, .rtf, .txt, atau .md menjadi berkas PDF A4 atau US Letter.',
-    keywords: ['word', 'docx', 'rtf', 'txt', 'markdown', 'md', 'teks', 'pdf'],
-  },
-  {
-    id: 'editor',
-    path: '/editor-pdf',
-    tintKey: 'editor',
-    category: 'edit-organize',
-    title: 'Editor PDF',
-    description:
-      'Putar, susun ulang, hapus halaman, lalu tambahkan catatan teks, sorotan, dan tanda tangan.',
-    keywords: ['editor', 'anotasi', 'teks', 'sorot', 'tanda tangan', 'putar', 'halaman'],
-  },
-  {
-    id: 'merge',
-    path: '/gabung-pdf',
-    tintKey: 'merge',
-    category: 'edit-organize',
-    title: 'Gabung PDF',
-    description:
-      'Atur urutan beberapa berkas PDF dan satukan menjadi satu dokumen bundel utuh.',
-    keywords: ['gabung', 'merge', 'satukan', 'bundel', 'pdf'],
-  },
-  {
-    id: 'split',
-    path: '/pisah-pdf',
-    tintKey: 'split',
-    category: 'edit-organize',
-    title: 'Pisah PDF',
-    description:
-      'Ekstrak rentang halaman tertentu seperti 1-2, 3 menjadi berkas PDF terpisah atau ZIP.',
-    keywords: ['pisah', 'split', 'potong', 'rentang', 'halaman', 'zip'],
-  },
-];
-
-const CATEGORY_PILLS: Array<{ id: ToolCategory; label: string }> = [
-  { id: 'all', label: 'Semua Alat' },
-  { id: 'from-pdf', label: 'Konversi dari PDF' },
-  { id: 'to-pdf', label: 'Konversi ke PDF' },
-  { id: 'edit-organize', label: 'Edit & Atur PDF' },
-];
-
-interface ToolMenuCardProps {
-  tool: ToolCardItem;
+interface ExtensionCategoryCardProps {
+  category: ExtensionCategoryItem;
+  toolCount: number;
   motionPaused: boolean;
   onNavigate: (path: RoutePath) => void;
 }
 
-const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
-  tool,
+const ExtensionCategoryCard: React.FC<ExtensionCategoryCardProps> = ({
+  category,
+  toolCount,
   motionPaused,
   onNavigate,
 }) => {
@@ -226,23 +103,36 @@ const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
       return;
     }
     event.preventDefault();
-    onNavigate(tool.path);
+    onNavigate(category.path);
   };
 
   return (
     <a
       ref={cardRef}
-      href={tool.path}
-      className="tool-menu-card"
+      href={category.path}
+      className="tool-menu-card category-hub-card"
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       onClick={handleClick}
     >
-      <div className={`tool-icon-frame tool-icon-frame--${tool.tintKey}`}>
-        <ToolIcon id={tool.id} />
+      <div className="category-card-top">
+        <div className={`tool-icon-frame tool-icon-frame--${category.accentToken}`}>
+          <ToolIcon id={category.iconId} />
+        </div>
+        <span className="category-tool-count">{toolCount} alat</span>
       </div>
-      <span className="tool-menu-title">{tool.title}</span>
-      <span className="tool-menu-desc">{tool.description}</span>
+
+      <span className="tool-menu-title">{category.title}</span>
+
+      <div className="category-ext-badges" aria-label="Ekstensi berkas">
+        {category.extensions.map((ext) => (
+          <span key={ext} className="ext-badge">
+            {ext}
+          </span>
+        ))}
+      </div>
+
+      <span className="category-hub-desc">{category.description}</span>
     </a>
   );
 };
@@ -252,45 +142,36 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeCategory, setActiveCategory] = useState<ToolCategory>('all');
+  const trimmedQuery = searchQuery.trim();
 
-  const filteredTools = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const matchingTools = useMemo(() => {
+    if (!trimmedQuery) {
+      return [];
+    }
+    const q = trimmedQuery.toLowerCase();
     return TOOL_CATALOG.filter((tool) => {
-      if (activeCategory !== 'all' && tool.category !== activeCategory) {
-        return false;
-      }
-      if (!q) {
-        return true;
-      }
       const haystack = `${tool.title} ${tool.description} ${tool.keywords.join(' ')}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [searchQuery, activeCategory]);
-
-  const handleResetFilters = () => {
-    setSearchQuery('');
-    setActiveCategory('all');
-  };
+  }, [trimmedQuery]);
 
   return (
     <section
       id="panel-dashboard"
-      aria-label="Beranda LokiDocument"
+      aria-label="Beranda Kategori LokiDocument"
       className="workspace-panel dashboard-hub"
     >
       <header className="dashboard-centered-hero">
         <h1 className="dashboard-centered-title">
-          Semua alat PDF dan dokumen dalam satu meja kerja
+          Pilih kategori berkas yang ingin Anda olah
         </h1>
         <p className="dashboard-centered-subtitle">
-          Konversi format, pindai OCR, sunting halaman, serta gabung dan pisah berkas
-          PDF langsung di peramban Anda.
+          Mulai dari dokumen PDF, Word, Excel, gambar, hingga media YouTube dalam satu meja kerja rapi.
         </p>
 
         <div className="dashboard-search-wrap">
           <label htmlFor="dashboard-tool-search" className="sr-only">
-            Cari alat dokumen
+            Cari alat di semua kategori
           </label>
           <svg
             className="dashboard-search-icon"
@@ -310,11 +191,11 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             id="dashboard-tool-search"
             type="search"
             className="dashboard-centered-search"
-            placeholder="Cari alat, misalnya Word, Excel, OCR, atau Gabung..."
+            placeholder="Cari alat di semua kategori, misalnya PDF ke Word, OCR, MP3, atau MP4..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          {searchQuery.trim() && (
+          {trimmedQuery && (
             <button
               type="button"
               className="dashboard-search-clear"
@@ -324,38 +205,35 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             </button>
           )}
         </div>
-
-        <div
-          className="dashboard-pill-bar"
-          role="group"
-          aria-label="Filter kategori alat"
-        >
-          {CATEGORY_PILLS.map((pill) => (
-            <button
-              key={pill.id}
-              type="button"
-              className="category-pill"
-              aria-pressed={activeCategory === pill.id}
-              onClick={() => setActiveCategory(pill.id)}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
       </header>
 
-      {filteredTools.length === 0 ? (
-        <div className="state-panel dashboard-empty-state" role="status" aria-live="polite">
+      {!trimmedQuery ? (
+        <div className="category-hub-grid">
+          {EXTENSION_CATEGORIES.map((category) => (
+            <ExtensionCategoryCard
+              key={category.id}
+              category={category}
+              toolCount={getToolsByCategory(category.id).length}
+              motionPaused={motionPaused}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </div>
+      ) : matchingTools.length === 0 ? (
+        <div
+          className="state-panel dashboard-empty-state"
+          role="status"
+          aria-live="polite"
+        >
           <h2 className="state-title">Alat tidak ditemukan</h2>
           <p className="control-help">
-            Tidak ada alat yang cocok dengan kata kunci &ldquo;{searchQuery}&rdquo; pada
-            kategori yang dipilih.
+            Tidak ada alat yang cocok dengan kata kunci &ldquo;{trimmedQuery}&rdquo; di seluruh kategori.
           </p>
           <div className="state-actions">
             <button
               type="button"
               className="btn-primary"
-              onClick={handleResetFilters}
+              onClick={() => setSearchQuery('')}
             >
               Reset Pencarian
             </button>
@@ -363,7 +241,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         </div>
       ) : (
         <div className="tool-menu-grid">
-          {filteredTools.map((tool) => (
+          {matchingTools.map((tool) => (
             <ToolMenuCard
               key={tool.id}
               tool={tool}

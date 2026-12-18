@@ -6,12 +6,15 @@ import { MergePdfUseCase } from '@/application/use-cases/MergePdfUseCase';
 import { SplitPdfUseCase } from '@/application/use-cases/SplitPdfUseCase';
 import { SubmitSupportTicketUseCase } from '@/application/use-cases/SubmitSupportTicketUseCase';
 import { TrackSupportTicketUseCase } from '@/application/use-cases/TrackSupportTicketUseCase';
+import { FetchYouTubeMetadataUseCase } from '@/application/use-cases/FetchYouTubeMetadataUseCase';
+import { RequestYouTubeDownloadUseCase } from '@/application/use-cases/RequestYouTubeDownloadUseCase';
 import { JsZipAdapter } from '../archive/JsZipAdapter';
 import { DocxEngineAdapter } from '../docx/DocxEngineAdapter';
 import { TesseractOcrAdapter } from '../ocr/TesseractOcrAdapter';
 import { PdfEngineAdapter } from '../pdf/PdfEngineAdapter';
 import { HttpSupportGateway } from '../support/HttpSupportGateway';
 import { XlsxEngineAdapter } from '../xlsx/XlsxEngineAdapter';
+import { HttpYouTubeGateway } from '../youtube/HttpYouTubeGateway';
 
 const pdfEngine = new PdfEngineAdapter();
 const ocrEngine = new TesseractOcrAdapter();
@@ -20,6 +23,7 @@ const archiveEngine = new JsZipAdapter();
 const xlsxEngine = new XlsxEngineAdapter();
 const pageRangeParser = new PageRangeParser();
 const supportGateway = new HttpSupportGateway();
+const youtubeGateway = new HttpYouTubeGateway();
 
 export const container = {
   pageRangeParser,
@@ -36,4 +40,6 @@ export const container = {
   createSamplePdfUseCase: new CreateSamplePdfUseCase(pdfEngine),
   submitSupportTicketUseCase: new SubmitSupportTicketUseCase(supportGateway),
   trackSupportTicketUseCase: new TrackSupportTicketUseCase(supportGateway),
+  fetchYouTubeMetadataUseCase: new FetchYouTubeMetadataUseCase(youtubeGateway),
+  requestYouTubeDownloadUseCase: new RequestYouTubeDownloadUseCase(youtubeGateway),
 };

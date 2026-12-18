@@ -1,0 +1,318 @@
+const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const ALLOWED_WATCH_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+]);
+const ALLOWED_SHORT_HOSTS = new Set(['youtu.be', 'www.youtu.be']);
+const ALLOWED_AUDIO_FORMATS = new Set(['mp3', 'm4a', 'wav', 'ogg']);
+const ALLOWED_AUDIO_BITRATES = new Set(['64', '128', '192', '256', '320']);
+const ALLOWED_VIDEO_RESOLUTIONS = new Set([
+  '360',
+  '480',
+  '720',
+  '1080',
+  '1440',
+  '2160',
+]);
+const ALLOWED_VIDEO_CODECS = new Set(['h264', 'vp9', 'av1']);
+const ALLOWED_VIDEO_CONTAINERS = new Set(['mp4', 'webm']);
+
+function extractVideoId(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+
+  let parsed;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  let candidate = '';
+
+  if (ALLOWED_SHORT_HOSTS.has(host)) {
+    candidate = segments[0] || '';
+  } else if (ALLOWED_WATCH_HOSTS.has(host)) {
+    if (segments[0] === 'watch') {
+      candidate = parsed.searchParams.get('v') || '';
+    } else if (segments[0] === 'shorts' && host !== 'music.youtube.com') {
+      candidate = segments[1] || '';
+    }
+  } else {
+    return null;
+  }
+
+  return VIDEO_ID_PATTERN.test(candidate) ? candidate : null;
+}
+
+function sendJson(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(payload));
+}
+
+async function readJsonBody(req) {
+  if (req.body && typeof req.body === 'object') {
+    return req.body;
+  }
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) {
+    return {};
+  }
+  return JSON.parse(raw);
+}
+
+async function handleGetMetadata(req, res) {
+  const requestUrl = new URL(req.url || '/api/youtube', 'http://localhost');
+  const rawYoutubeUrl = requestUrl.searchParams.get('url') || '';
+  const videoId = extractVideoId(rawYoutubeUrl);
+
+  if (!videoId) {
+    sendJson(res, 400, {
+      error:
+        'Tautan YouTube tidak valid. Gunakan tautan youtube.com/watch?v=, youtu.be/, youtube.com/shorts/, atau music.youtube.com.',
+      code: 'INVALID_YOUTUBE_URL',
+    });
+    return;
+  }
+
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+
+  let upstream;
+  try {
+    upstream = await fetch(oembedUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+  } catch {
+    sendJson(res, 502, {
+      error: 'Gagal menghubungi layanan metadata YouTube. Coba beberapa saat lagi.',
+      code: 'YOUTUBE_OEMBED_UNREACHABLE',
+    });
+    return;
+  }
+
+  if (!upstream.ok) {
+    sendJson(res, upstream.status === 404 ? 404 : 502, {
+      error:
+        'Video YouTube tidak ditemukan, bersifat privat, atau tidak mengizinkan pengambilan metadata.',
+      code: 'YOUTUBE_VIDEO_UNAVAILABLE',
+    });
+    return;
+  }
+
+  let data;
+  try {
+    data = await upstream.json();
+  } catch {
+    sendJson(res, 502, {
+      error: 'Respons metadata YouTube tidak dapat dibaca.',
+      code: 'YOUTUBE_OEMBED_INVALID',
+    });
+    return;
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    videoId,
+    url: canonicalUrl,
+    title: String(data.title || 'Video YouTube'),
+    authorName: String(data.author_name || 'Kanal YouTube'),
+    thumbnailUrl: String(
+      data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+    ),
+  });
+}
+
+async function handlePostDownload(req, res) {
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    sendJson(res, 400, {
+      error: 'Format body JSON tidak valid.',
+      code: 'INVALID_JSON',
+    });
+    return;
+  }
+
+  const videoId = extractVideoId(body.url);
+  if (!videoId) {
+    sendJson(res, 400, {
+      error: 'Tautan YouTube tidak valid.',
+      code: 'INVALID_YOUTUBE_URL',
+    });
+    return;
+  }
+
+  const mode = body.mode === 'mp3' || body.mode === 'mp4' ? body.mode : null;
+  if (!mode) {
+    sendJson(res, 400, {
+      error: 'Mode unduhan harus berupa mp3 atau mp4.',
+      code: 'INVALID_YOUTUBE_MODE',
+    });
+    return;
+  }
+
+  const audioFormat = ALLOWED_AUDIO_FORMATS.has(body.audioFormat)
+    ? body.audioFormat
+    : 'mp3';
+  const audioBitrate = ALLOWED_AUDIO_BITRATES.has(body.audioBitrate)
+    ? body.audioBitrate
+    : '192';
+  const videoResolution = ALLOWED_VIDEO_RESOLUTIONS.has(body.videoResolution)
+    ? body.videoResolution
+    : '1080';
+  const videoCodec = ALLOWED_VIDEO_CODECS.has(body.videoCodec)
+    ? body.videoCodec
+    : 'h264';
+  const videoContainer = ALLOWED_VIDEO_CONTAINERS.has(body.videoContainer)
+    ? body.videoContainer
+    : 'mp4';
+  const muteAudio = Boolean(body.muteAudio);
+  const disableMetadata = body.includeMetadata === false;
+
+  const cobaltUrl = String(process.env.COBALT_API_URL || '').trim();
+  if (!cobaltUrl) {
+    sendJson(res, 503, {
+      error:
+        'Mesin unduh YouTube (COBALT_API_URL) belum dikonfigurasi di server Vercel. Atur COBALT_API_URL di Environment Variables Vercel untuk mengaktifkan unduhan langsung.',
+      code: 'YOUTUBE_ENGINE_NOT_CONFIGURED',
+    });
+    return;
+  }
+
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const cobaltPayload = {
+    url: canonicalUrl,
+    downloadMode: mode === 'mp3' ? 'audio' : muteAudio ? 'mute' : 'auto',
+    audioFormat,
+    audioBitrate,
+    videoQuality: videoResolution,
+    youtubeVideoCodec: videoCodec,
+    disableMetadata,
+  };
+
+  const headers = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  const cobaltApiKey = String(process.env.COBALT_API_KEY || '').trim();
+  if (cobaltApiKey) {
+    headers.Authorization = `Api-Key ${cobaltApiKey}`;
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch(cobaltUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(cobaltPayload),
+    });
+  } catch {
+    sendJson(res, 502, {
+      error: 'Gagal terhubung ke mesin unduh YouTube (COBALT_API_URL).',
+      code: 'YOUTUBE_ENGINE_UNREACHABLE',
+    });
+    return;
+  }
+
+  let data = {};
+  try {
+    data = await upstream.json();
+  } catch {
+    data = {};
+  }
+
+  if (!upstream.ok || data.status === 'error') {
+    const engineCode =
+      (data.error && typeof data.error.code === 'string' && data.error.code) ||
+      `COBALT_HTTP_${upstream.status}`;
+    sendJson(res, 502, {
+      error: `Mesin unduh YouTube menolak permintaan (${engineCode}). Pastikan video tersedia secara publik.`,
+      code: engineCode,
+    });
+    return;
+  }
+
+  let downloadUrl = '';
+  let filename = '';
+
+  if (
+    (data.status === 'tunnel' || data.status === 'redirect') &&
+    typeof data.url === 'string'
+  ) {
+    downloadUrl = data.url;
+    filename =
+      typeof data.filename === 'string' && data.filename.trim()
+        ? data.filename
+        : `youtube-${videoId}.${mode === 'mp3' ? audioFormat : videoContainer}`;
+  } else if (
+    data.status === 'picker' &&
+    Array.isArray(data.picker) &&
+    data.picker.length > 0 &&
+    typeof data.picker[0].url === 'string'
+  ) {
+    downloadUrl = data.picker[0].url;
+    filename = `youtube-${videoId}.${mode === 'mp3' ? audioFormat : videoContainer}`;
+  }
+
+  if (!downloadUrl) {
+    sendJson(res, 502, {
+      error: 'Mesin unduh YouTube tidak mengembalikan tautan berkas yang siap diunduh.',
+      code: 'YOUTUBE_EMPTY_STREAM',
+    });
+    return;
+  }
+
+  const qualityLabel =
+    mode === 'mp3'
+      ? `${audioFormat.toUpperCase()} ${audioBitrate} kbps`
+      : `${videoResolution}p ${videoContainer.toUpperCase()} (${videoCodec.toUpperCase()})${muteAudio ? ' Tanpa Suara' : ''}`;
+
+  sendJson(res, 200, {
+    ok: true,
+    downloadUrl,
+    filename,
+    mode,
+    qualityLabel,
+  });
+}
+
+export default async function handler(req, res) {
+  if (req.method === 'GET') {
+    await handleGetMetadata(req, res);
+    return;
+  }
+
+  if (req.method === 'POST') {
+    await handlePostDownload(req, res);
+    return;
+  }
+
+  res.setHeader('Allow', 'GET, POST');
+  sendJson(res, 405, {
+    error: 'Metode HTTP tidak didukung.',
+    code: 'METHOD_NOT_ALLOWED',
+  });
+}

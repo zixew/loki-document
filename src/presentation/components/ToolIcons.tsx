@@ -10,7 +10,14 @@ export type ToolIconId =
   | 'text-to-pdf'
   | 'editor'
   | 'merge'
-  | 'split';
+  | 'split'
+  | 'youtube-mp3'
+  | 'youtube-mp4'
+  | 'cat-pdf'
+  | 'cat-word'
+  | 'cat-excel'
+  | 'cat-gambar'
+  | 'cat-youtube';
 
 interface ToolIconProps {
   id: ToolIconId;
@@ -284,6 +291,166 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ id, className }) => {
             stroke="currentColor"
             strokeWidth="1.75"
             strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'youtube-mp3':
+      return (
+        <svg {...shared}>
+          <path
+            d="M5.5 16v3M9.5 12v11M13.5 8.5v15M17.5 13v9"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <circle
+            cx="23.5"
+            cy="21"
+            r="5.5"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M22.2 18.7l3.8 2.3-3.8 2.3v-4.6Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+
+    case 'youtube-mp4':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="6.5"
+            width="23"
+            height="19"
+            rx="3"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M9 6.5v3M23 6.5v3M9 22.5v3M23 22.5v3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M13.8 12.2l6.8 3.8-6.8 3.8v-7.6Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+
+    case 'cat-pdf':
+      return (
+        <svg {...shared}>
+          <path
+            d="M7 4.5h11.5L24.5 10.5V26a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 26V6A1.5 1.5 0 0 1 7 4.5Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M18.5 4.5v6h6" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+          <rect x="8.5" y="15" width="13" height="6.5" rx="1.2" fill="currentColor" opacity="0.2" />
+          <path
+            d="M10.5 18.2h9"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'cat-word':
+      return (
+        <svg {...shared}>
+          <rect
+            x="5.5"
+            y="4.5"
+            width="21"
+            height="23"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M10 10.5l1.9 7 2.1-4.8 2.1 4.8 1.9-7"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10 21.5h12"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'cat-excel':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="5.5"
+            width="23"
+            height="21"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M4.5 12h23M4.5 18.5h23M12.5 5.5v21M20 12v14.5"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          />
+          <rect x="6" y="7" width="5" height="3.5" rx="0.5" fill="currentColor" opacity="0.3" />
+        </svg>
+      );
+
+    case 'cat-gambar':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="6"
+            width="23"
+            height="20"
+            rx="2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <circle cx="11.2" cy="12" r="2.2" stroke="currentColor" strokeWidth="1.65" />
+          <path
+            d="M6 22.5l5.8-5.4 3.8 3.5 3.6-3.4 6.8 6.1"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'cat-youtube':
+      return (
+        <svg {...shared}>
+          <rect
+            x="3.5"
+            y="7.5"
+            width="25"
+            height="17"
+            rx="4.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+          />
+          <path
+            d="M13.5 12.2l6.8 3.8-6.8 3.8v-7.6Z"
+            fill="currentColor"
           />
         </svg>
       );
