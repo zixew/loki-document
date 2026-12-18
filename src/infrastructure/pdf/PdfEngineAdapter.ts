@@ -16,6 +16,9 @@ import type {
   PdfPageItem,
   PositionedTextItem,
   SplitRange,
+  StructuredPage,
+  TableCellStyle,
+  TableRowData,
   TextToPdfOptions,
 } from '@/domain/entities/Document';
 import type { ExcelSheetData, ExcelToPdfOptions } from '@/domain/entities/OfficeTools';
@@ -67,6 +70,20 @@ const MIME_BY_IMAGE_FORMAT: Record<ImageExportFormat, string> = {
   jpg: 'image/jpeg',
   webp: 'image/webp',
 };
+
+function parseHexColor(hex?: string): ReturnType<typeof rgb> | undefined {
+  if (!hex) {
+    return undefined;
+  }
+  const clean = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return undefined;
+  }
+  const r = Number.parseInt(clean.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(clean.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(clean.slice(4, 6), 16) / 255;
+  return rgb(r, g, b);
+}
 
 function sanitizeWinAnsi(input: string): string {
   const normalized = input
@@ -707,6 +724,364 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
     return pdfDoc.save();
   }
 
+  public async structuredToPdf(
+    title: string,
+    pages: StructuredPage[],
+    options?: TextToPdfOptions
+  ): Promise<Uint8Array> {
+    const pdfDoc = await PDFDocument.create();
+    pdfDoc.setTitle(sanitizeWinAnsi(title || 'Dokumen LokiDocument'));
+
+    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const italicFont = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+
+    const pageSize = options?.pageSize ?? 'a4';
+    const pageW = pageSize === 'letter' ? LETTER_WIDTH : A4_WIDTH;
+    const pageH = pageSize === 'letter' ? LETTER_HEIGHT : A4_HEIGHT;
+    const marginX = TEXT_MARGIN_PT[options?.margin ?? 'small'];
+    const marginTop = Math.max(48, marginX + 12);
+    const marginBottom = Math.max(48, marginX + 8);
+    const contentWidth = pageW - marginX * 2;
+    const maxContentHeight = pageH - marginTop - marginBottom;
+    const bodyFontSize = options?.fontSize ?? 11;
+    const bodyLineHeight = bodyFontSize * 1.48;
+
+    const inkColor = rgb(0.1, 0.09, 0.08);
+    const bodyInkColor = rgb(0.12, 0.11, 0.1);
+    const defaultHeaderBg = rgb(243 / 255, 245 / 255, 244 / 255);
+    const defaultTotalBg = rgb(235 / 255, 244 / 255, 238 / 255);
+    const gridColor = rgb(0.78, 0.81, 0.84);
+
+    let page = pdfDoc.addPage([pageW, pageH]);
+    let cursorY = pageH - marginTop;
+    let pageHasContent = false;
+
+    const startNewPage = () => {
+      page = pdfDoc.addPage([pageW, pageH]);
+      cursorY = pageH - marginTop;
+      pageHasContent = false;
+    };
+
+    const wrapMultiline = (
+      rawText: string,
+      maxWidth: number,
+      font: typeof regularFont,
+      size: number
+    ): string[] => {
+      const segments = rawText.replace(/\r\n/g, '\n').split('\n');
+      const result: string[] = [];
+      for (const seg of segments) {
+        const trimmed = seg.trim();
+        if (!trimmed) {
+          continue;
+        }
+        const wrapped = wrapTextToLines(trimmed, maxWidth, (s) =>
+          font.widthOfTextAtSize(s, size)
+        );
+        result.push(...wrapped);
+      }
+      return result;
+    };
+
+    const computeAlignedX = (
+      align: 'left' | 'center' | 'right' | undefined,
+      boxX: number,
+      boxW: number,
+      padX: number,
+      lineW: number
+    ): number => {
+      if (align === 'right') {
+        return Math.max(boxX + padX, boxX + boxW - padX - lineW);
+      }
+      if (align === 'center') {
+        return Math.max(boxX + padX, boxX + (boxW - lineW) / 2);
+      }
+      return boxX + padX;
+    };
+
+    for (let pIdx = 0; pIdx < pages.length; pIdx += 1) {
+      if (pIdx > 0 && pageHasContent) {
+        startNewPage();
+      }
+
+      const structuredPage = pages[pIdx];
+      for (const block of structuredPage.blocks) {
+        if (block.kind === 'heading') {
+          const headingSize = block.level === 1 ? 18 : block.level === 2 ? 14 : 12;
+          const headingLineHeight = headingSize * 1.35;
+          const lines = wrapMultiline(block.text, contentWidth, boldFont, headingSize);
+          if (lines.length === 0) {
+            continue;
+          }
+
+          if (pageHasContent) {
+            cursorY -= block.level === 1 ? 10 : 7;
+          }
+          if (cursorY - headingSize < marginBottom) {
+            startNewPage();
+          }
+
+          for (const line of lines) {
+            if (cursorY - headingSize < marginBottom) {
+              startNewPage();
+            }
+            page.drawText(line, {
+              x: marginX,
+              y: cursorY - headingSize,
+              size: headingSize,
+              font: boldFont,
+              color: inkColor,
+            });
+            cursorY -= headingLineHeight;
+            pageHasContent = true;
+          }
+          cursorY -= block.level === 1 ? 7 : 4;
+          continue;
+        }
+
+        if (block.kind === 'paragraph') {
+          const font = block.isBold
+            ? boldFont
+            : block.isItalic
+              ? italicFont
+              : regularFont;
+          const lines = wrapMultiline(block.text, contentWidth, font, bodyFontSize);
+          if (lines.length === 0) {
+            continue;
+          }
+
+          for (const line of lines) {
+            if (cursorY - bodyFontSize < marginBottom) {
+              startNewPage();
+            }
+            const lineW = font.widthOfTextAtSize(line, bodyFontSize);
+            const drawX = computeAlignedX(block.align, marginX, contentWidth, 0, lineW);
+            page.drawText(line, {
+              x: drawX,
+              y: cursorY - bodyFontSize,
+              size: bodyFontSize,
+              font,
+              color: bodyInkColor,
+            });
+            cursorY -= bodyLineHeight;
+            pageHasContent = true;
+          }
+          cursorY -= Math.round(bodyFontSize * 0.55);
+          continue;
+        }
+
+        if (block.kind === 'inline-image' || block.kind === 'page-image') {
+          try {
+            const bytes = block.imageBytes;
+            const embedded = isPngBytes(bytes)
+              ? await pdfDoc.embedPng(bytes)
+              : isJpgBytes(bytes)
+                ? await pdfDoc.embedJpg(bytes)
+                : null;
+            if (!embedded) {
+              continue;
+            }
+
+            const naturalW =
+              block.kind === 'inline-image' && block.widthPt > 0
+                ? block.widthPt
+                : embedded.width;
+            const naturalH =
+              block.kind === 'inline-image' && block.heightPt > 0
+                ? block.heightPt
+                : embedded.height;
+
+            const scale = Math.min(
+              contentWidth / Math.max(1, naturalW),
+              maxContentHeight / Math.max(1, naturalH),
+              1
+            );
+            const drawW = naturalW * scale;
+            const drawH = naturalH * scale;
+
+            if (cursorY - drawH < marginBottom && pageHasContent) {
+              startNewPage();
+            }
+
+            const align = block.kind === 'inline-image' ? block.align : 'center';
+            const drawX = computeAlignedX(align, marginX, contentWidth, 0, drawW);
+            page.drawImage(embedded, {
+              x: drawX,
+              y: cursorY - drawH,
+              width: drawW,
+              height: drawH,
+            });
+            cursorY -= drawH + 10;
+            pageHasContent = true;
+          } catch {
+            // Skip malformed embedded image bytes without aborting vector PDF export
+          }
+          continue;
+        }
+
+        if (block.kind === 'table') {
+          if (block.rows.length === 0) {
+            continue;
+          }
+
+          const colCount = Math.max(
+            1,
+            block.columnWidthsPct.length,
+            ...block.rows.map((r) => r.cells.length)
+          );
+
+          const rawPcts = Array.from({ length: colCount }, (_, idx) => {
+            const pct = block.columnWidthsPct[idx];
+            return typeof pct === 'number' && pct > 0 ? pct : 100 / colCount;
+          });
+          const pctSum = rawPcts.reduce((sum, v) => sum + v, 0) || 100;
+          const colWidths = rawPcts.map((pct) => (pct / pctSum) * contentWidth);
+
+          const tableFontSize =
+            block.fontSizePt ?? (colCount > 7 ? 8 : colCount > 5 ? 8.5 : 9.5);
+          const cellLineHeight = tableFontSize * 1.32;
+          const cellPadX = 5;
+          const cellPadY = 4;
+          const borderWidth = block.hasExplicitBorders === false ? 0.35 : 0.6;
+
+          interface PreparedRow {
+            wrappedCells: string[][];
+            fonts: (typeof regularFont)[];
+            rowHeight: number;
+          }
+
+          const prepareRow = (row: TableRowData): PreparedRow => {
+            const wrappedCells: string[][] = [];
+            const fonts: (typeof regularFont)[] = [];
+            let maxLines = 1;
+
+            for (let c = 0; c < colCount; c += 1) {
+              const cellStyle = row.cellStyles?.[c];
+              const isBold = cellStyle?.bold ?? (row.isHeader || row.isTotal);
+              const font = isBold ? boldFont : regularFont;
+              fonts.push(font);
+
+              const availW = Math.max(8, colWidths[c] - cellPadX * 2);
+              const lines = wrapMultiline(row.cells[c] ?? '', availW, font, tableFontSize);
+              wrappedCells.push(lines);
+              if (lines.length > maxLines) {
+                maxLines = lines.length;
+              }
+            }
+
+            const rowHeight = maxLines * cellLineHeight + cellPadY * 2;
+            return { wrappedCells, fonts, rowHeight };
+          };
+
+          const drawTableRow = (
+            targetPage: ReturnType<PDFDocument['addPage']>,
+            topY: number,
+            row: TableRowData,
+            prepared: PreparedRow
+          ) => {
+            const bottomY = topY - prepared.rowHeight;
+            let xCursor = marginX;
+
+            for (let c = 0; c < colCount; c += 1) {
+              const colW = colWidths[c];
+              const cellStyle = row.cellStyles?.[c];
+              const fillColor =
+                parseHexColor(cellStyle?.bgHex) ??
+                (row.isHeader
+                  ? defaultHeaderBg
+                  : row.isTotal
+                    ? defaultTotalBg
+                    : undefined);
+
+              if (fillColor) {
+                targetPage.drawRectangle({
+                  x: xCursor,
+                  y: bottomY,
+                  width: colW,
+                  height: prepared.rowHeight,
+                  color: fillColor,
+                });
+              }
+
+              targetPage.drawRectangle({
+                x: xCursor,
+                y: bottomY,
+                width: colW,
+                height: prepared.rowHeight,
+                borderColor: gridColor,
+                borderWidth,
+              });
+
+              const lines = prepared.wrappedCells[c];
+              const font = prepared.fonts[c];
+              const textColor = parseHexColor(cellStyle?.textHex) ?? inkColor;
+              const align = cellStyle?.align ?? block.columnAligns[c] ?? 'left';
+
+              let lineBaselineY = topY - cellPadY - tableFontSize;
+              for (const line of lines) {
+                const lineW = font.widthOfTextAtSize(line, tableFontSize);
+                const textX = computeAlignedX(align, xCursor, colW, cellPadX, lineW);
+                targetPage.drawText(line, {
+                  x: textX,
+                  y: lineBaselineY,
+                  size: tableFontSize,
+                  font,
+                  color: textColor,
+                });
+                lineBaselineY -= cellLineHeight;
+              }
+
+              xCursor += colW;
+            }
+          };
+
+          if (pageHasContent) {
+            cursorY -= 4;
+          }
+
+          const headerRow = block.rows[0]?.isHeader ? block.rows[0] : null;
+          const preparedHeader = headerRow ? prepareRow(headerRow) : null;
+
+          for (let r = 0; r < block.rows.length; r += 1) {
+            const row = block.rows[r];
+            const prepared = prepareRow(row);
+
+            if (cursorY - prepared.rowHeight < marginBottom && pageHasContent) {
+              startNewPage();
+              if (r > 0 && headerRow && preparedHeader) {
+                drawTableRow(page, cursorY, headerRow, preparedHeader);
+                cursorY -= preparedHeader.rowHeight;
+                pageHasContent = true;
+              }
+            }
+
+            drawTableRow(page, cursorY, row, prepared);
+            cursorY -= prepared.rowHeight;
+            pageHasContent = true;
+          }
+
+          cursorY -= 10;
+        }
+      }
+    }
+
+    const totalPages = pdfDoc.getPageCount();
+    const allPages = pdfDoc.getPages();
+    for (let i = 0; i < totalPages; i += 1) {
+      const footerText = `LokiDocument  |  Halaman ${i + 1} dari ${totalPages}`;
+      allPages[i].drawText(footerText, {
+        x: marginX,
+        y: 26,
+        size: 8.5,
+        font: regularFont,
+        color: rgb(0.35, 0.32, 0.29),
+      });
+    }
+
+    return pdfDoc.save();
+  }
+
   public async tablesToPdf(
     title: string,
     sheets: ExcelSheetData[],
@@ -827,29 +1202,39 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
         return { page, cursorY: y };
       };
 
+      type StyledExcelSheet = ExcelSheetData & {
+        cellStyles?: Array<Array<TableCellStyle | undefined> | undefined>;
+      };
+      const sheetStyles = (sheet as StyledExcelSheet).cellStyles;
+
       const drawRow = (
         targetPage: ReturnType<PDFDocument['addPage']>,
         topY: number,
         cells: string[],
         isHeader: boolean,
-        isTotal: boolean
+        isTotal: boolean,
+        rowStyles?: Array<TableCellStyle | undefined>
       ) => {
         const bottomY = topY - rowHeight;
-        if (isHeader || isTotal) {
-          targetPage.drawRectangle({
-            x: marginX,
-            y: bottomY,
-            width: contentWidth,
-            height: rowHeight,
-            color: isHeader ? headerBg : totalBg,
-          });
-        }
-
-        const font = isHeader || isTotal ? boldFont : regularFont;
         let xCursor = marginX;
 
         for (let c = 0; c < colCount; c += 1) {
           const colW = colWidths[c];
+          const cellStyle = rowStyles?.[c];
+          const fillColor =
+            parseHexColor(cellStyle?.bgHex) ??
+            (isHeader ? headerBg : isTotal ? totalBg : undefined);
+
+          if (fillColor) {
+            targetPage.drawRectangle({
+              x: xCursor,
+              y: bottomY,
+              width: colW,
+              height: rowHeight,
+              color: fillColor,
+            });
+          }
+
           targetPage.drawRectangle({
             x: xCursor,
             y: bottomY,
@@ -859,21 +1244,32 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
             borderWidth: 0.5,
           });
 
+          const isCellBold = cellStyle?.bold ?? (isHeader || isTotal);
+          const cellFont = isCellBold ? boldFont : regularFont;
+          const cellTextColor = parseHexColor(cellStyle?.textHex) ?? inkColor;
           const cellPadX = Math.min(5, Math.max(1.5, colW * 0.1));
           const availW = Math.max(0, colW - cellPadX * 2);
           const fitted = fitCellLine(
             cells[c] ?? '',
             availW,
-            font,
+            cellFont,
             fontSize
           );
           if (fitted) {
+            const textW = cellFont.widthOfTextAtSize(fitted, fontSize);
+            let textX = xCursor + cellPadX;
+            if (cellStyle?.align === 'right') {
+              textX = Math.max(xCursor + cellPadX, xCursor + colW - cellPadX - textW);
+            } else if (cellStyle?.align === 'center') {
+              textX = Math.max(xCursor + cellPadX, xCursor + (colW - textW) / 2);
+            }
+
             targetPage.drawText(fitted, {
-              x: xCursor + cellPadX,
+              x: textX,
               y: bottomY + (rowHeight - fontSize) / 2 + 1,
               size: fontSize,
-              font,
-              color: inkColor,
+              font: cellFont,
+              color: cellTextColor,
             });
           }
 
@@ -890,7 +1286,7 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
           page = next.page;
           cursorY = next.cursorY;
           if (r > 0) {
-            drawRow(page, cursorY, headerRow, true, false);
+            drawRow(page, cursorY, headerRow, true, false, sheetStyles?.[0]);
             cursorY -= rowHeight;
           }
         }
@@ -899,7 +1295,7 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
         const firstCell = (rows[r][0] ?? '').trim().toLowerCase();
         const isTotal =
           !isHeader && /^(total|jumlah|grand total|subtotal)\b/i.test(firstCell);
-        drawRow(page, cursorY, rows[r], isHeader, isTotal);
+        drawRow(page, cursorY, rows[r], isHeader, isTotal, sheetStyles?.[r]);
         cursorY -= rowHeight;
       }
     }

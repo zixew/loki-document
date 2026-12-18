@@ -72,6 +72,11 @@ export interface IPdfEngine {
     paragraphs: string[],
     options?: TextToPdfOptions
   ): Promise<Uint8Array>;
+  structuredToPdf?(
+    title: string,
+    pages: StructuredPage[],
+    options?: TextToPdfOptions
+  ): Promise<Uint8Array>;
   tablesToPdf(
     title: string,
     sheets: ExcelSheetData[],

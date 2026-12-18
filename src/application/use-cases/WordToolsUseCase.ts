@@ -12,6 +12,7 @@ import {
   InvalidFileError,
 } from '@/domain/errors/DomainError';
 import type { IArchiveEngine, IDocxEngine, IPdfEngine } from '@/domain/ports/Engines';
+import { parseHtmlToStructuredPage } from '@/application/services/HtmlToStructuredParser';
 import { stripRtfControlWords } from './ConvertDocumentUseCase';
 
 const DOCX_MIME =
@@ -139,7 +140,7 @@ function htmlToMarkdown(html: string): string {
     .trim();
 }
 
-function wrapStandaloneHtml(title: string, bodyHtml: string): string {
+export function buildStandaloneHtml(title: string, bodyHtml: string): string {
   return `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -149,33 +150,60 @@ function wrapStandaloneHtml(title: string, bodyHtml: string): string {
   <style>
     body {
       font-family: Georgia, "Times New Roman", serif;
+      font-size: 16px;
       line-height: 1.65;
       color: #1a1816;
       background: #faf8f5;
-      max-width: 780px;
+      max-width: 800px;
       margin: 40px auto;
       padding: 0 24px;
     }
-    h1, h2, h3 {
-      font-family: system-ui, -apple-system, sans-serif;
+    h1, h2, h3, h4 {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       color: #11100e;
+      line-height: 1.3;
       margin-top: 1.5em;
+      margin-bottom: 0.6em;
+    }
+    p {
+      margin: 0 0 1em;
     }
     table {
       width: 100%;
       border-collapse: collapse;
       margin: 1.25em 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 0.94rem;
     }
     th, td {
       border: 1px solid #d0d7de;
-      padding: 8px 10px;
+      padding: 8px 12px;
       text-align: left;
+      vertical-align: top;
     }
     th {
       background: #f3f5f4;
+      font-weight: 600;
+      color: #11100e;
+    }
+    img {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 1em 0;
     }
     ul, ol {
       padding-left: 1.5em;
+      margin: 0 0 1em;
+    }
+    li {
+      margin-bottom: 0.35em;
+    }
+    blockquote {
+      border-left: 3px solid #d0d7de;
+      margin: 1em 0;
+      padding-left: 1em;
+      color: #4a453e;
     }
   </style>
 </head>
@@ -183,6 +211,10 @@ function wrapStandaloneHtml(title: string, bodyHtml: string): string {
 ${bodyHtml}
 </body>
 </html>`;
+}
+
+function wrapStandaloneHtml(title: string, bodyHtml: string): string {
+  return buildStandaloneHtml(title, bodyHtml);
 }
 
 function countWords(text: string): number {
@@ -477,22 +509,50 @@ export class WordToolsUseCase {
     const baseName = stripExtension(file.name);
 
     try {
-      const rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
-      if (signal?.aborted) {
-        throw new CancelledError();
+      let pdfBytes: Uint8Array;
+
+      if (this.pdfEngine.structuredToPdf) {
+        const bodyHtml = await this.docxEngine.extractHtmlFromDocx(file.bytes);
+        if (signal?.aborted) {
+          throw new CancelledError();
+        }
+        const structuredPage = parseHtmlToStructuredPage(bodyHtml);
+        if (structuredPage.blocks.length > 0) {
+          pdfBytes = await this.pdfEngine.structuredToPdf(baseName, [structuredPage]);
+        } else {
+          const rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
+          if (signal?.aborted) {
+            throw new CancelledError();
+          }
+          const paragraphs = rawText
+            .replace(/\r\n/g, '\n')
+            .split(/\n+/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0);
+          if (paragraphs.length === 0) {
+            throw new InvalidFileError('Berkas Word tidak memiliki konten teks untuk dirender.');
+          }
+          pdfBytes = await this.pdfEngine.textToPdf(baseName, paragraphs);
+        }
+      } else {
+        const rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
+        if (signal?.aborted) {
+          throw new CancelledError();
+        }
+
+        const paragraphs = rawText
+          .replace(/\r\n/g, '\n')
+          .split(/\n+/)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+
+        if (paragraphs.length === 0) {
+          throw new InvalidFileError('Berkas Word tidak memiliki konten teks untuk dirender.');
+        }
+
+        pdfBytes = await this.pdfEngine.textToPdf(baseName, paragraphs);
       }
 
-      const paragraphs = rawText
-        .replace(/\r\n/g, '\n')
-        .split(/\n+/)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-
-      if (paragraphs.length === 0) {
-        throw new InvalidFileError('Berkas Word tidak memiliki konten teks untuk dirender.');
-      }
-
-      const pdfBytes = await this.pdfEngine.textToPdf(baseName, paragraphs);
       if (signal?.aborted) {
         throw new CancelledError();
       }

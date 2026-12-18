@@ -1,3 +1,5 @@
+import type { TableCellStyle } from './Document';
+
 export type WordExportTarget = 'txt' | 'md' | 'html';
 
 export type WordSourceKind = 'md' | 'txt' | 'html' | 'rtf';
@@ -13,6 +15,7 @@ export type ExcelMergeMode = 'separate-sheets' | 'single-sheet';
 export interface ExcelSheetData {
   name: string;
   rows: string[][];
+  cellStyles?: TableCellStyle[][];
 }
 
 export interface ExcelWorkbookData {

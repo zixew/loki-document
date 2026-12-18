@@ -12,6 +12,7 @@ import type {
   ProgressEvent,
   StructuredBlock,
   StructuredPage,
+  TableRowData,
 } from '@/domain/entities/Document';
 import {
   CancelledError,
@@ -27,6 +28,7 @@ import type {
   IXlsxEngine,
 } from '@/domain/ports/Engines';
 import { getExtension, stripExtension } from '../services/FileNameHelper';
+import { parseHtmlToStructuredPage } from '../services/HtmlToStructuredParser';
 import { analyzePageLayout } from '../services/LayoutAnalyzer';
 
 const IMAGE_MIME_MAP: Record<ImageExportFormat, string> = {
@@ -211,6 +213,16 @@ function renderTableToMarkdown(
   return lines.join('\n');
 }
 
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
 function renderTableToHtml(
   block: Extract<StructuredBlock, { kind: 'table' }>
 ): string {
@@ -221,25 +233,51 @@ function renderTableToHtml(
   const headerRow = block.rows[0];
   const bodyRows = block.rows.slice(1);
 
-  const renderCells = (cells: string[], tag: 'th' | 'td'): string =>
+  const colgroupHtml =
+    block.columnWidthsPct.length > 0
+      ? `<colgroup>${Array.from({ length: colCount }, (_, idx) => {
+          const pct = block.columnWidthsPct[idx];
+          return pct !== undefined ? `<col style="width:${pct}%"/>` : '<col/>';
+        }).join('')}</colgroup>`
+      : '';
+
+  const renderCells = (row: TableRowData, tag: 'th' | 'td'): string =>
     Array.from({ length: colCount }, (_, idx) => {
-      const align = block.columnAligns[idx] ?? 'left';
-      const style = align !== 'left' ? ` style="text-align:${align}"` : '';
-      return `<${tag}${style}>${escapeHtmlText((cells[idx] ?? '').trim())}</${tag}>`;
+      const cellStyle = row.cellStyles?.[idx];
+      const decls: string[] = [];
+      if (cellStyle?.bgHex) {
+        decls.push(`background-color:#${cellStyle.bgHex};`);
+      }
+      if (cellStyle?.textHex) {
+        decls.push(`color:#${cellStyle.textHex};`);
+      }
+      if (cellStyle?.bold) {
+        decls.push('font-weight:700;');
+      }
+      const align = cellStyle?.align ?? block.columnAligns[idx] ?? 'left';
+      if (align !== 'left' || cellStyle?.align) {
+        decls.push(`text-align:${align};`);
+      }
+      const styleAttr = decls.length > 0 ? ` style="${decls.join('')}"` : '';
+      const content = escapeHtmlText((row.cells[idx] ?? '').trim()).replace(
+        /\r?\n/g,
+        '<br/>'
+      );
+      return `<${tag}${styleAttr}>${content}</${tag}>`;
     }).join('');
 
-  const headHtml = `<thead><tr>${renderCells(headerRow.cells, 'th')}</tr></thead>`;
+  const headHtml = `<thead><tr>${renderCells(headerRow, 'th')}</tr></thead>`;
   const bodyHtml =
     bodyRows.length > 0
       ? `<tbody>${bodyRows
           .map((row) => {
             const cls = row.isTotal ? ' class="total-row"' : '';
-            return `<tr${cls}>${renderCells(row.cells, 'td')}</tr>`;
+            return `<tr${cls}>${renderCells(row, 'td')}</tr>`;
           })
           .join('')}</tbody>`
       : '';
 
-  return `<table>${headHtml}${bodyHtml}</table>`;
+  return `<table>${colgroupHtml}${headHtml}${bodyHtml}</table>`;
 }
 
 function renderStructuredPagesToText(pages: StructuredPage[]): string {
@@ -324,6 +362,11 @@ function renderStructuredPagesToHtml(title: string, pages: StructuredPage[]): st
         if (htmlTable) {
           parts.push(htmlTable);
         }
+      } else if (block.kind === 'inline-image') {
+        const base64 = uint8ArrayToBase64(block.imageBytes);
+        parts.push(
+          `<img src="data:image/png;base64,${base64}" style="max-width:100%;height:auto;" alt="" />`
+        );
       }
     }
     if (parts.length > 0) {
@@ -1102,39 +1145,62 @@ export class ConvertDocumentUseCase {
     });
     assertNotAborted(signal);
 
-    let rawText = '';
-    if (ext === 'docx') {
-      rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
-    } else {
-      const decoded = new TextDecoder('utf-8').decode(file.bytes);
-      rawText = ext === 'rtf' ? stripRtfControlWords(decoded) : decoded;
-    }
-
-    assertNotAborted(signal);
-
-    const paragraphs = rawText
-      .replace(/\r\n/g, '\n')
-      .split(/\n+/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-
-    if (paragraphs.length === 0) {
-      throw new InvalidFileError('Berkas teks atau DOCX tidak memiliki konten teks.');
-    }
-
-    onProgress?.({
-      stage: 'transforming',
-      percent: 65,
-      message: 'Menata paragraf ke tata letak halaman A4...',
-    });
-
     const title = stripExtension(file.name);
-    const pdfBytes = await this.pdfEngine.textToPdf(
-      title,
-      paragraphs,
-      request.textToPdfOptions
-    );
-    assertNotAborted(signal);
+    let pdfBytes: Uint8Array | null = null;
+
+    if (ext === 'docx' && this.pdfEngine.structuredToPdf) {
+      const html = await this.docxEngine.extractHtmlFromDocx(file.bytes);
+      assertNotAborted(signal);
+      const structuredPage = parseHtmlToStructuredPage(html);
+      if (structuredPage.blocks.length > 0) {
+        onProgress?.({
+          stage: 'transforming',
+          percent: 65,
+          message: 'Menyusun tabel, judul, dan paragraf ke dokumen PDF vektor...',
+        });
+        pdfBytes = await this.pdfEngine.structuredToPdf(
+          title,
+          [structuredPage],
+          request.textToPdfOptions
+        );
+        assertNotAborted(signal);
+      }
+    }
+
+    if (!pdfBytes) {
+      let rawText = '';
+      if (ext === 'docx') {
+        rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
+      } else {
+        const decoded = new TextDecoder('utf-8').decode(file.bytes);
+        rawText = ext === 'rtf' ? stripRtfControlWords(decoded) : decoded;
+      }
+
+      assertNotAborted(signal);
+
+      const paragraphs = rawText
+        .replace(/\r\n/g, '\n')
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+
+      if (paragraphs.length === 0) {
+        throw new InvalidFileError('Berkas teks atau DOCX tidak memiliki konten teks.');
+      }
+
+      onProgress?.({
+        stage: 'transforming',
+        percent: 65,
+        message: 'Menata paragraf ke tata letak halaman A4...',
+      });
+
+      pdfBytes = await this.pdfEngine.textToPdf(
+        title,
+        paragraphs,
+        request.textToPdfOptions
+      );
+      assertNotAborted(signal);
+    }
 
     const pageCount = await this.pdfEngine.getPageCount(pdfBytes);
 

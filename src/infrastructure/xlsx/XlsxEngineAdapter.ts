@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { StructuredPage } from '@/domain/entities/Document';
+import type { StructuredPage, TableCellStyle } from '@/domain/entities/Document';
 import type { ExcelSheetData, ExcelWorkbookData } from '@/domain/entities/OfficeTools';
 import { InvalidFileError } from '@/domain/errors/DomainError';
 import type { IXlsxEngine } from '@/domain/ports/Engines';
@@ -120,14 +120,155 @@ function parseSharedStrings(xml: string): string[] {
   return strings;
 }
 
-function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
+function normalizeHex6(raw?: string): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  const clean = raw.trim().replace(/^#/, '').toUpperCase();
+  if (/^[0-9A-F]{8}$/.test(clean)) {
+    if (clean.startsWith('00')) {
+      return undefined;
+    }
+    return clean.slice(2);
+  }
+  if (/^[0-9A-F]{6}$/.test(clean)) {
+    return clean;
+  }
+  return undefined;
+}
+
+function hasCellStyleValue(style: TableCellStyle | undefined): boolean {
+  if (!style) {
+    return false;
+  }
+  return Boolean(
+    style.bgHex ||
+      style.textHex ||
+      style.bold ||
+      (style.align && style.align !== 'left')
+  );
+}
+
+function parseStylesXml(xml: string): TableCellStyle[] {
+  const ATTR_PATTERN = `(?:[^>"'/]|\\/(?!>)|"[^"]*"|'[^']*')*`;
+
+  const fonts: Array<{ bold?: boolean; textHex?: string }> = [];
+  const fontsSection = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/i.exec(xml)?.[1] ?? '';
+  const fontRegex = new RegExp(
+    `<font\\b${ATTR_PATTERN}(?:\\/>|>([\\s\\S]*?)<\\/font>)`,
+    'gi'
+  );
+  let fontMatch: RegExpExecArray | null = fontRegex.exec(fontsSection);
+  while (fontMatch !== null) {
+    const body = fontMatch[1] ?? '';
+    const bMatch = /<b(?:\s+([^>]*))?\/?>/i.exec(body);
+    let bold = false;
+    if (bMatch) {
+      const bVal = getXmlAttr(bMatch[1] ?? '', 'val');
+      bold = bVal !== '0' && bVal?.toLowerCase() !== 'false';
+    }
+    const colorMatch = /<color\b([^>]*)\/?>/i.exec(body);
+    const rawRgb = colorMatch ? getXmlAttr(colorMatch[1] ?? '', 'rgb') : undefined;
+    const hex = normalizeHex6(rawRgb);
+    const textHex =
+      hex && hex !== '000000' && hex !== '1A1816' ? hex : undefined;
+    fonts.push({ bold: bold || undefined, textHex });
+    fontMatch = fontRegex.exec(fontsSection);
+  }
+
+  const fills: Array<string | undefined> = [];
+  const fillsSection = /<fills\b[^>]*>([\s\S]*?)<\/fills>/i.exec(xml)?.[1] ?? '';
+  const fillRegex = new RegExp(
+    `<fill\\b${ATTR_PATTERN}(?:\\/>|>([\\s\\S]*?)<\\/fill>)`,
+    'gi'
+  );
+  const patternRegex = new RegExp(
+    `<patternFill\\b(${ATTR_PATTERN})(?:\\/>|>([\\s\\S]*?)<\\/patternFill>)`,
+    'i'
+  );
+  let fillMatch: RegExpExecArray | null = fillRegex.exec(fillsSection);
+  while (fillMatch !== null) {
+    const body = fillMatch[1] ?? '';
+    const patternMatch = patternRegex.exec(body);
+    let bgHex: string | undefined;
+    if (patternMatch) {
+      const patternType = getXmlAttr(patternMatch[1] ?? '', 'patternType')?.toLowerCase();
+      if (patternType === 'solid') {
+        const fgMatch = /<fgColor\b([^>]*)\/?>/i.exec(patternMatch[2] ?? '');
+        const rawRgb = fgMatch ? getXmlAttr(fgMatch[1] ?? '', 'rgb') : undefined;
+        const hex = normalizeHex6(rawRgb);
+        if (hex && hex !== 'FFFFFF') {
+          bgHex = hex;
+        }
+      }
+    }
+    fills.push(bgHex);
+    fillMatch = fillRegex.exec(fillsSection);
+  }
+
+  const cellXfsSection = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/i.exec(xml)?.[1] ?? '';
+  const styles: TableCellStyle[] = [];
+  const xfRegex = new RegExp(
+    `<xf\\b(${ATTR_PATTERN})(?:\\/>|>([\\s\\S]*?)<\\/xf>)`,
+    'gi'
+  );
+  let xfMatch: RegExpExecArray | null = xfRegex.exec(cellXfsSection);
+  while (xfMatch !== null) {
+    const attrs = xfMatch[1] ?? '';
+    const body = xfMatch[2] ?? '';
+    const fontIdRaw = getXmlAttr(attrs, 'fontId');
+    const fillIdRaw = getXmlAttr(attrs, 'fillId');
+    const applyFont = getXmlAttr(attrs, 'applyFont');
+    const applyFill = getXmlAttr(attrs, 'applyFill');
+
+    const fontId = fontIdRaw !== undefined ? Number.parseInt(fontIdRaw, 10) : -1;
+    const fillId = fillIdRaw !== undefined ? Number.parseInt(fillIdRaw, 10) : -1;
+
+    const style: TableCellStyle = {};
+    if (applyFill !== '0' && Number.isFinite(fillId) && fillId >= 0 && fillId < fills.length) {
+      if (fills[fillId]) {
+        style.bgHex = fills[fillId];
+      }
+    }
+    if (applyFont !== '0' && Number.isFinite(fontId) && fontId >= 0 && fontId < fonts.length) {
+      if (fonts[fontId].bold) {
+        style.bold = true;
+      }
+      if (fonts[fontId].textHex) {
+        style.textHex = fonts[fontId].textHex;
+      }
+    }
+
+    const alignMatch = /<alignment\b([^>]*)\/?>/i.exec(body);
+    if (alignMatch) {
+      const horiz = getXmlAttr(alignMatch[1] ?? '', 'horizontal')?.toLowerCase();
+      if (horiz === 'left' || horiz === 'center' || horiz === 'right') {
+        style.align = horiz;
+      }
+    }
+
+    styles.push(style);
+    xfMatch = xfRegex.exec(cellXfsSection);
+  }
+
+  return styles;
+}
+
+function parseWorksheetXml(
+  xml: string,
+  sharedStrings: string[],
+  styleTable: TableCellStyle[] = []
+): { rows: string[][]; cellStyles?: TableCellStyle[][] } {
   const rows: string[][] = [];
+  const cellStyles: TableCellStyle[][] = [];
+  let hasAnyStyle = false;
   const rowRegex = /<row\b(?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*(?:\/>|>([\s\S]*?)<\/row>)/gi;
   let rowMatch: RegExpExecArray | null = rowRegex.exec(xml);
 
   while (rowMatch !== null) {
     const rowBody = rowMatch[1] ?? '';
     const rowCells: string[] = [];
+    const rowStyleCells: TableCellStyle[] = [];
     let fallbackCol = 0;
 
     const cellRegex = /<c(\s(?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*)?(?:\/>|>([\s\S]*?)<\/c>)/gi;
@@ -138,6 +279,7 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
       const body = cellMatch[2] ?? '';
       const ref = getXmlAttr(attrs, 'r');
       const cellType = getXmlAttr(attrs, 't') ?? '';
+      const styleAttr = getXmlAttr(attrs, 's');
 
       let colIdx = fallbackCol;
       if (ref) {
@@ -175,13 +317,26 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
 
       while (rowCells.length <= colIdx) {
         rowCells.push('');
+        rowStyleCells.push({});
       }
       rowCells[colIdx] = value;
+
+      if (styleAttr !== undefined && styleTable.length > 0) {
+        const sIdx = Number.parseInt(styleAttr, 10);
+        if (Number.isFinite(sIdx) && sIdx >= 0 && sIdx < styleTable.length) {
+          const resolved = styleTable[sIdx];
+          if (hasCellStyleValue(resolved)) {
+            rowStyleCells[colIdx] = { ...resolved };
+            hasAnyStyle = true;
+          }
+        }
+      }
 
       cellMatch = cellRegex.exec(rowBody);
     }
 
     rows.push(rowCells);
+    cellStyles.push(rowStyleCells);
     rowMatch = rowRegex.exec(xml);
   }
 
@@ -191,9 +346,13 @@ function parseWorksheetXml(xml: string, sharedStrings: string[]): string[][] {
     rows[rows.length - 1].every((cell) => cell.trim() === '')
   ) {
     rows.pop();
+    cellStyles.pop();
   }
 
-  return rows;
+  return {
+    rows,
+    cellStyles: hasAnyStyle ? cellStyles : undefined,
+  };
 }
 
 function isNumericCell(value: string): boolean {
@@ -232,8 +391,164 @@ function sanitizeWorkbookSheetName(raw: string, usedNames: Set<string>): string 
   return fallback;
 }
 
-function buildWorksheetXmlFromRows(rows: string[][]): string {
-  const effectiveRows = rows.length > 0 ? rows : [['']];
+interface CellStyleRegistration {
+  bgHex?: string;
+  textHex?: string;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+  wrapText?: boolean;
+  border?: boolean;
+  fontSize?: number;
+}
+
+class StyleRegistry {
+  private readonly fonts: string[] = [];
+  private readonly fontMap = new Map<string, number>();
+
+  private readonly fills: string[] = [];
+  private readonly fillMap = new Map<string, number>();
+
+  private readonly xfs: string[] = [];
+  private readonly xfMap = new Map<string, number>();
+
+  constructor() {
+    // Base fonts: 0 = normal 11pt, 1 = bold 11pt, 2 = heading bold 14pt
+    this.registerFont(false, 11, '1A1816');
+    this.registerFont(true, 11, '1A1816');
+    this.registerFont(true, 14, '1A1816');
+
+    // Excel requires fill 0 = none and fill 1 = gray125
+    this.fills.push('<fill><patternFill patternType="none"/></fill>');
+    this.fills.push('<fill><patternFill patternType="gray125"/></fill>');
+    this.registerFill('F3F5F4');
+    this.registerFill('EBF4EE');
+
+    // Base cellXfs: 0 = normal, 1 = heading, 2 = bold paragraph
+    this.xfs.push('<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>');
+    this.xfMap.set('base:0', 0);
+    this.xfs.push('<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>');
+    this.xfMap.set('base:1', 1);
+    this.xfs.push('<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>');
+    this.xfMap.set('base:2', 2);
+  }
+
+  private registerFont(bold: boolean, fontSize: number, textHex: string): number {
+    const color = normalizeHex6(textHex) ?? '1A1816';
+    const key = `${bold ? '1' : '0'}|${fontSize}|${color}`;
+    const existing = this.fontMap.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const idx = this.fonts.length;
+    const boldTag = bold ? '<b/>' : '';
+    this.fonts.push(
+      `<font>${boldTag}<sz val="${fontSize}"/><color rgb="FF${color}"/><name val="Calibri"/></font>`
+    );
+    this.fontMap.set(key, idx);
+    return idx;
+  }
+
+  private registerFill(bgHex?: string): number {
+    const hex = normalizeHex6(bgHex);
+    if (!hex || hex === 'FFFFFF') {
+      return 0;
+    }
+    const existing = this.fillMap.get(hex);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const idx = this.fills.length;
+    this.fills.push(
+      `<fill><patternFill patternType="solid"><fgColor rgb="FF${hex}"/><bgColor indexed="64"/></patternFill></fill>`
+    );
+    this.fillMap.set(hex, idx);
+    return idx;
+  }
+
+  public registerCellStyle(opts: CellStyleRegistration): number {
+    const bold = Boolean(opts.bold);
+    const fontSize = opts.fontSize ?? 11;
+    const textHex = normalizeHex6(opts.textHex) ?? '1A1816';
+    const fontId = this.registerFont(bold, fontSize, textHex);
+    const fillId = this.registerFill(opts.bgHex);
+    const borderId = opts.border === false ? 0 : 1;
+    const align = opts.align ?? 'left';
+    const wrapText = opts.wrapText !== false;
+
+    const key = `${fontId}|${fillId}|${borderId}|${align}|${wrapText ? '1' : '0'}`;
+    const existing = this.xfMap.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const idx = this.xfs.length;
+    const applyFont = fontId !== 0 ? ' applyFont="1"' : '';
+    const applyFill = fillId !== 0 ? ' applyFill="1"' : '';
+    const applyBorder = borderId !== 0 ? ' applyBorder="1"' : '';
+    const wrapAttr = wrapText ? ' wrapText="1"' : '';
+
+    this.xfs.push(
+      `<xf numFmtId="0" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0"${applyFont}${applyFill}${applyBorder} applyAlignment="1"><alignment horizontal="${align}" vertical="center"${wrapAttr}/></xf>`
+    );
+    this.xfMap.set(key, idx);
+    return idx;
+  }
+
+  public buildXml(): string {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="${this.fonts.length}">
+    ${this.fonts.join('\n    ')}
+  </fonts>
+  <fills count="${this.fills.length}">
+    ${this.fills.join('\n    ')}
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFD0D7DE"/></left>
+      <right style="thin"><color rgb="FFD0D7DE"/></right>
+      <top style="thin"><color rgb="FFD0D7DE"/></top>
+      <bottom style="thin"><color rgb="FFD0D7DE"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="${this.xfs.length}">
+    ${this.xfs.join('\n    ')}
+  </cellXfs>
+</styleSheet>`;
+  }
+}
+
+function longestLineLength(text: string): number {
+  if (!text) {
+    return 0;
+  }
+  const lines = text.split(/\r?\n/);
+  let maxLen = 0;
+  for (const line of lines) {
+    if (line.length > maxLen) {
+      maxLen = line.length;
+    }
+  }
+  return maxLen;
+}
+
+function countLines(text: string): number {
+  if (!text) {
+    return 1;
+  }
+  return text.split(/\r?\n/).length;
+}
+
+function buildWorksheetXmlFromSheet(
+  sheet: ExcelSheetData,
+  styles: StyleRegistry
+): string {
+  const effectiveRows = sheet.rows.length > 0 ? sheet.rows : [['']];
   const colCount = Math.max(1, ...effectiveRows.map((r) => r.length));
   const colMaxChars = new Map<number, number>();
 
@@ -261,19 +576,31 @@ function buildWorksheetXmlFromRows(rows: string[][]): string {
       const isTotal =
         !isHeader && /^(total|jumlah|grand total|subtotal)\b/i.test(firstCell);
 
+      let maxLines = 1;
       const cellsXml: string[] = [];
       for (let c = 0; c < colCount; c += 1) {
         const text = row[c] ?? '';
-        const prevWidth = colMaxChars.get(c) ?? 10;
-        colMaxChars.set(c, Math.min(54, Math.max(prevWidth, text.length + 4)));
-
-        const isRight = colIsNumeric[c];
-        let styleId = isRight ? 4 : 3;
-        if (isHeader) {
-          styleId = isRight ? 6 : 5;
-        } else if (isTotal) {
-          styleId = isRight ? 8 : 7;
+        const lines = countLines(text);
+        if (lines > maxLines) {
+          maxLines = lines;
         }
+
+        const prevWidth = colMaxChars.get(c) ?? 10;
+        colMaxChars.set(
+          c,
+          Math.min(54, Math.max(prevWidth, longestLineLength(text) + 4))
+        );
+
+        const cellStyle = sheet.cellStyles?.[rowIdx]?.[c];
+        const defaultBg = isHeader ? 'F3F5F4' : isTotal ? 'EBF4EE' : undefined;
+        const styleId = styles.registerCellStyle({
+          bgHex: cellStyle?.bgHex ?? defaultBg,
+          textHex: cellStyle?.textHex,
+          bold: cellStyle?.bold ?? (isHeader || isTotal),
+          align: cellStyle?.align ?? (colIsNumeric[c] ? 'right' : 'left'),
+          wrapText: true,
+          border: true,
+        });
 
         const ref = `${colIndexToLetter(c)}${rowNum}`;
         cellsXml.push(
@@ -282,7 +609,10 @@ function buildWorksheetXmlFromRows(rows: string[][]): string {
           )}</t></is></c>`
         );
       }
-      return `<row r="${rowNum}">${cellsXml.join('')}</row>`;
+
+      const rowHeightAttr =
+        maxLines > 1 ? ` ht="${15 * maxLines + 6}" customHeight="1"` : '';
+      return `<row r="${rowNum}"${rowHeightAttr}>${cellsXml.join('')}</row>`;
     })
     .join('');
 
@@ -301,97 +631,25 @@ function buildWorksheetXmlFromRows(rows: string[][]): string {
 </worksheet>`;
 }
 
-function buildStylesXml(): string {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="3">
-    <font>
-      <sz val="11"/>
-      <color rgb="FF1A1816"/>
-      <name val="Calibri"/>
-    </font>
-    <font>
-      <b/>
-      <sz val="11"/>
-      <color rgb="FF1A1816"/>
-      <name val="Calibri"/>
-    </font>
-    <font>
-      <b/>
-      <sz val="14"/>
-      <color rgb="FF1A1816"/>
-      <name val="Calibri"/>
-    </font>
-  </fonts>
-  <fills count="4">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill>
-      <patternFill patternType="solid">
-        <fgColor rgb="FFF3F5F4"/>
-        <bgColor indexed="64"/>
-      </patternFill>
-    </fill>
-    <fill>
-      <patternFill patternType="solid">
-        <fgColor rgb="FFEBF4EE"/>
-        <bgColor indexed="64"/>
-      </patternFill>
-    </fill>
-  </fills>
-  <borders count="2">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border>
-      <left style="thin"><color rgb="FFD0D7DE"/></left>
-      <right style="thin"><color rgb="FFD0D7DE"/></right>
-      <top style="thin"><color rgb="FFD0D7DE"/></top>
-      <bottom style="thin"><color rgb="FFD0D7DE"/></bottom>
-      <diagonal/>
-    </border>
-  </borders>
-  <cellStyleXfs count="1">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
-  </cellStyleXfs>
-  <cellXfs count="9">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="left" vertical="center" wrapText="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="right" vertical="center" wrapText="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="left" vertical="center" wrapText="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="right" vertical="center" wrapText="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="left" vertical="center" wrapText="1"/>
-    </xf>
-    <xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
-      <alignment horizontal="right" vertical="center" wrapText="1"/>
-    </xf>
-  </cellXfs>
-</styleSheet>`;
-}
-
 interface SheetCellSpec {
   colIdx: number;
   text: string;
   styleId: number;
 }
 
-function buildWorksheetXml(page: StructuredPage): string {
-  const sheetRows: Array<{ rowNum: number; cells: SheetCellSpec[] }> = [];
+function buildWorksheetXml(page: StructuredPage, styles: StyleRegistry): string {
+  const sheetRows: Array<{
+    rowNum: number;
+    cells: SheetCellSpec[];
+    maxLines: number;
+  }> = [];
   const colMaxChars = new Map<number, number>();
+  const colProportionalWidth = new Map<number, number>();
   let currentRow = 1;
 
   const trackWidth = (colIdx: number, text: string) => {
     const prev = colMaxChars.get(colIdx) ?? 10;
-    const next = Math.min(54, Math.max(prev, text.length + 4));
+    const next = Math.min(54, Math.max(prev, longestLineLength(text) + 4));
     colMaxChars.set(colIdx, next);
   };
 
@@ -400,6 +658,7 @@ function buildWorksheetXml(page: StructuredPage): string {
       sheetRows.push({
         rowNum: currentRow,
         cells: [{ colIdx: 0, text: block.text, styleId: 1 }],
+        maxLines: countLines(block.text),
       });
       trackWidth(0, block.text);
       currentRow += 1;
@@ -413,20 +672,44 @@ function buildWorksheetXml(page: StructuredPage): string {
             styleId: block.isBold ? 2 : 0,
           },
         ],
+        maxLines: countLines(block.text),
       });
       trackWidth(0, block.text);
       currentRow += 1;
     } else if (block.kind === 'table') {
+      block.columnWidthsPct.forEach((pct, colIdx) => {
+        if (pct > 0) {
+          const propWidth = Math.max(8, Math.min(60, Math.round((pct / 100) * 110)));
+          const prev = colProportionalWidth.get(colIdx) ?? 0;
+          colProportionalWidth.set(colIdx, Math.max(prev, propWidth));
+        }
+      });
+
       for (const row of block.rows) {
         const rowCells: SheetCellSpec[] = [];
+        let maxLines = 1;
+
         row.cells.forEach((cellVal, colIdx) => {
-          const isRight = block.columnAligns[colIdx] === 'right';
-          let styleId = isRight ? 4 : 3;
-          if (row.isHeader) {
-            styleId = isRight ? 6 : 5;
-          } else if (row.isTotal) {
-            styleId = isRight ? 8 : 7;
+          const lines = countLines(cellVal);
+          if (lines > maxLines) {
+            maxLines = lines;
           }
+
+          const cellStyle = row.cellStyles?.[colIdx];
+          const defaultBg = row.isHeader
+            ? 'F3F5F4'
+            : row.isTotal
+            ? 'EBF4EE'
+            : undefined;
+          const styleId = styles.registerCellStyle({
+            bgHex: cellStyle?.bgHex ?? defaultBg,
+            textHex: cellStyle?.textHex,
+            bold: cellStyle?.bold ?? (row.isHeader || row.isTotal),
+            align: cellStyle?.align ?? block.columnAligns[colIdx] ?? 'left',
+            wrapText: true,
+            border: true,
+          });
+
           rowCells.push({
             colIdx,
             text: cellVal,
@@ -434,9 +717,11 @@ function buildWorksheetXml(page: StructuredPage): string {
           });
           trackWidth(colIdx, cellVal);
         });
+
         sheetRows.push({
           rowNum: currentRow,
           cells: rowCells,
+          maxLines,
         });
         currentRow += 1;
       }
@@ -448,6 +733,7 @@ function buildWorksheetXml(page: StructuredPage): string {
       sheetRows.push({
         rowNum: currentRow,
         cells: [{ colIdx: 0, text: note, styleId: 0 }],
+        maxLines: 1,
       });
       trackWidth(0, note);
       currentRow += 1;
@@ -458,14 +744,21 @@ function buildWorksheetXml(page: StructuredPage): string {
     sheetRows.push({
       rowNum: 1,
       cells: [{ colIdx: 0, text: '', styleId: 0 }],
+      maxLines: 1,
     });
     colMaxChars.set(0, 14);
   }
 
-  const maxColIdx = Math.max(0, ...Array.from(colMaxChars.keys()));
+  const maxColIdx = Math.max(
+    0,
+    ...Array.from(colMaxChars.keys()),
+    ...Array.from(colProportionalWidth.keys())
+  );
   const colsXmlParts: string[] = [];
   for (let c = 0; c <= maxColIdx; c += 1) {
-    const width = colMaxChars.get(c) ?? 14;
+    const propWidth = colProportionalWidth.get(c);
+    const charWidth = colMaxChars.get(c) ?? 14;
+    const width = propWidth !== undefined ? Math.max(propWidth, Math.min(54, charWidth)) : charWidth;
     colsXmlParts.push(
       `<col min="${c + 1}" max="${c + 1}" width="${width}" customWidth="1"/>`
     );
@@ -481,7 +774,11 @@ function buildWorksheetXml(page: StructuredPage): string {
           )}</t></is></c>`;
         })
         .join('');
-      return `<row r="${row.rowNum}">${cellsXml}</row>`;
+      const rowHeightAttr =
+        row.maxLines > 1
+          ? ` ht="${15 * row.maxLines + 6}" customHeight="1"`
+          : '';
+      return `<row r="${row.rowNum}"${rowHeightAttr}>${cellsXml}</row>`;
     })
     .join('');
 
@@ -501,6 +798,7 @@ export class XlsxEngineAdapter implements IXlsxEngine {
       pages.length > 0 ? pages : [{ pageNumber: 1, blocks: [] }];
 
     const zip = new JSZip();
+    const styles = new StyleRegistry();
 
     const sheetOverrides = effectivePages
       .map(
@@ -555,14 +853,18 @@ export class XlsxEngineAdapter implements IXlsxEngine {
   <Relationship Id="rId${stylesRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
+    const worksheetXmls = effectivePages.map((page) =>
+      buildWorksheetXml(page, styles)
+    );
+
     zip.file('[Content_Types].xml', contentTypesXml);
     zip.file('_rels/.rels', rootRelsXml);
     zip.file('xl/workbook.xml', workbookXml);
     zip.file('xl/_rels/workbook.xml.rels', workbookRelsXml);
-    zip.file('xl/styles.xml', buildStylesXml());
+    zip.file('xl/styles.xml', styles.buildXml());
 
-    effectivePages.forEach((page, idx) => {
-      zip.file(`xl/worksheets/sheet${idx + 1}.xml`, buildWorksheetXml(page));
+    worksheetXmls.forEach((wsXml, idx) => {
+      zip.file(`xl/worksheets/sheet${idx + 1}.xml`, wsXml);
     });
 
     return zip.generateAsync({
@@ -583,6 +885,11 @@ export class XlsxEngineAdapter implements IXlsxEngine {
     const sharedStringsFile = zip.file('xl/sharedStrings.xml');
     const sharedStrings = sharedStringsFile
       ? parseSharedStrings(await sharedStringsFile.async('string'))
+      : [];
+
+    const stylesFile = zip.file('xl/styles.xml');
+    const styleTable = stylesFile
+      ? parseStylesXml(await stylesFile.async('string'))
       : [];
 
     const relsMap = new Map<string, string>();
@@ -621,10 +928,12 @@ export class XlsxEngineAdapter implements IXlsxEngine {
         const wsFile = zip.file(targetPath);
         if (wsFile) {
           const wsXml = await wsFile.async('string');
-          sheets.push({
-            name,
-            rows: parseWorksheetXml(wsXml, sharedStrings),
-          });
+          const parsed = parseWorksheetXml(wsXml, sharedStrings, styleTable);
+          sheets.push(
+            parsed.cellStyles
+              ? { name, rows: parsed.rows, cellStyles: parsed.cellStyles }
+              : { name, rows: parsed.rows }
+          );
         }
         sheetCounter += 1;
         sheetMatch = sheetRegex.exec(wbXml);
@@ -643,10 +952,12 @@ export class XlsxEngineAdapter implements IXlsxEngine {
         const wsFile = zip.file(wsPaths[i]);
         if (wsFile) {
           const wsXml = await wsFile.async('string');
-          sheets.push({
-            name: `Sheet ${i + 1}`,
-            rows: parseWorksheetXml(wsXml, sharedStrings),
-          });
+          const parsed = parseWorksheetXml(wsXml, sharedStrings, styleTable);
+          sheets.push(
+            parsed.cellStyles
+              ? { name: `Sheet ${i + 1}`, rows: parsed.rows, cellStyles: parsed.cellStyles }
+              : { name: `Sheet ${i + 1}`, rows: parsed.rows }
+          );
         }
       }
     }
@@ -665,12 +976,14 @@ export class XlsxEngineAdapter implements IXlsxEngine {
       sheets.length > 0 ? sheets : [{ name: 'Sheet 1', rows: [['']] }];
 
     const usedNames = new Set<string>();
-    const sanitizedSheets = effectiveSheets.map((sheet) => ({
+    const sanitizedSheets: ExcelSheetData[] = effectiveSheets.map((sheet) => ({
       name: sanitizeWorkbookSheetName(sheet.name, usedNames),
       rows: sheet.rows,
+      cellStyles: sheet.cellStyles,
     }));
 
     const zip = new JSZip();
+    const styles = new StyleRegistry();
 
     const sheetOverrides = sanitizedSheets
       .map(
@@ -725,17 +1038,18 @@ export class XlsxEngineAdapter implements IXlsxEngine {
   <Relationship Id="rId${stylesRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
+    const worksheetXmls = sanitizedSheets.map((sheet) =>
+      buildWorksheetXmlFromSheet(sheet, styles)
+    );
+
     zip.file('[Content_Types].xml', contentTypesXml);
     zip.file('_rels/.rels', rootRelsXml);
     zip.file('xl/workbook.xml', workbookXml);
     zip.file('xl/_rels/workbook.xml.rels', workbookRelsXml);
-    zip.file('xl/styles.xml', buildStylesXml());
+    zip.file('xl/styles.xml', styles.buildXml());
 
-    sanitizedSheets.forEach((sheet, idx) => {
-      zip.file(
-        `xl/worksheets/sheet${idx + 1}.xml`,
-        buildWorksheetXmlFromRows(sheet.rows)
-      );
+    worksheetXmls.forEach((wsXml, idx) => {
+      zip.file(`xl/worksheets/sheet${idx + 1}.xml`, wsXml);
     });
 
     return zip.generateAsync({

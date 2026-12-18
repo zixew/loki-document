@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 import { analyzePageLayout } from '@/application/services/LayoutAnalyzer';
 import { ConvertDocumentUseCase } from '@/application/use-cases/ConvertDocumentUseCase';
+import { ExcelToolsUseCase } from '@/application/use-cases/ExcelToolsUseCase';
 import type {
   DocumentInput,
   PageLayoutData,
@@ -551,5 +552,203 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
       k.startsWith('word/media/')
     );
     expect(mediaFiles.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('XlsxEngineAdapter writes dynamic #333333/#FF0000 fills, wrapText, customHeight, and round-trips cellStyles via readXlsx & ExcelToolsUseCase', async () => {
+    const colXs = [30, 58, 122, 162, 202, 312, 510, 565];
+    const rowYs = [80, 102, 124, 214, 236];
+    const timesheetPage: PageLayoutData = {
+      pageWidth: 595,
+      pageHeight: 842,
+      vectorLines: [
+        ...rowYs.map((y) => ({ x1: colXs[0], y1: y, x2: colXs[colXs.length - 1], y2: y })),
+        ...colXs.map((x) => ({ x1: x, y1: rowYs[0], x2: x, y2: rowYs[rowYs.length - 1] })),
+      ],
+      filledRects: [
+        {
+          x: colXs[0],
+          y: rowYs[0],
+          width: colXs[colXs.length - 1] - colXs[0],
+          height: rowYs[1] - rowYs[0],
+          colorHex: '333333',
+        },
+        {
+          x: colXs[0],
+          y: rowYs[3],
+          width: colXs[colXs.length - 1] - colXs[0],
+          height: rowYs[4] - rowYs[3],
+          colorHex: 'FF0000',
+        },
+      ],
+      items: [
+        item('No', 38, 86, 12, { fontSize: 9, isBold: true }),
+        item('Date', 78, 86, 24, { fontSize: 9, isBold: true }),
+        item('In', 136, 86, 12, { fontSize: 9, isBold: true }),
+        item('Out', 174, 86, 16, { fontSize: 9, isBold: true }),
+        item('Location', 238, 86, 40, { fontSize: 9, isBold: true }),
+        item('Task List', 388, 86, 44, { fontSize: 9, isBold: true }),
+        item('Status', 522, 86, 30, { fontSize: 9, isBold: true }),
+
+        item('1', 41, 108, 6, { fontSize: 9 }),
+        item('10-02-2026', 64, 108, 50, { fontSize: 9 }),
+        item('8:00', 132, 108, 22, { fontSize: 9 }),
+        item('17:00', 170, 108, 24, { fontSize: 9 }),
+        item('Menara BRIliant Lt. 37', 206, 108, 98, { fontSize: 9 }),
+        item('Standup & sprint planning', 318, 108, 120, { fontSize: 9 }),
+        item('WFO', 528, 108, 20, { fontSize: 9 }),
+
+        item('2', 41, 164, 6, { fontSize: 9 }),
+        item('11-02-2026', 64, 198, 50, { fontSize: 9 }),
+        item('7:30', 132, 198, 22, { fontSize: 9 }),
+        item('16:30', 170, 198, 24, { fontSize: 9 }),
+        item('Menara BRIliant Lt. 37', 206, 198, 98, { fontSize: 9 }),
+        item('1. Sync API gateway schema', 318, 130, 140, { fontSize: 9 }),
+        item('2. Fix OAuth token refresh', 318, 146, 135, { fontSize: 9 }),
+        item('3. Review PR #412 security', 318, 162, 140, { fontSize: 9 }),
+        item('WFO', 528, 198, 20, { fontSize: 9 }),
+
+        item('3', 41, 220, 6, { fontSize: 9 }),
+        item('14-02-2026', 64, 220, 50, { fontSize: 9 }),
+        item('Weekend', 318, 220, 42, { fontSize: 9 }),
+        item('OFF', 528, 220, 20, { fontSize: 9 }),
+      ],
+    };
+
+    const structured = analyzePageLayout(timesheetPage, 1);
+    const xlsxBytes = await xlsxEngine.generateXlsx('Timesheet', [structured]);
+    const zip = await JSZip.loadAsync(xlsxBytes);
+
+    const stylesXml = await zip.file('xl/styles.xml')?.async('string');
+    const sheetXml = await zip.file('xl/worksheets/sheet1.xml')?.async('string');
+
+    expect(stylesXml).toBeDefined();
+    expect(stylesXml).toContain('FF333333');
+    expect(stylesXml).toContain('FFFF0000');
+    expect(stylesXml).toContain('FFFFFFFF');
+    expect(stylesXml).toContain('wrapText="1"');
+
+    expect(sheetXml).toBeDefined();
+    expect(sheetXml).toContain('customHeight="1"');
+    expect(sheetXml).toContain('ht="51"');
+
+    // Round-trip readXlsx preserves exact cellStyles
+    const parsedWb = await xlsxEngine.readXlsx(xlsxBytes);
+    expect(parsedWb.sheets).toHaveLength(1);
+    const parsedSheet = parsedWb.sheets[0];
+    expect(parsedSheet.cellStyles).toBeDefined();
+    expect(parsedSheet.cellStyles?.[0]?.[0]?.bgHex).toBe('333333');
+    expect(parsedSheet.cellStyles?.[0]?.[0]?.bold).toBe(true);
+    expect(parsedSheet.cellStyles?.[0]?.[0]?.textHex).toBe('FFFFFF');
+    expect(parsedSheet.cellStyles?.[3]?.[0]?.bgHex).toBe('FF0000');
+
+    // Excel -> Word & Excel -> HTML preserve cell colors & multi-line breaks
+    const realPdf = new PdfEngineAdapter();
+    const excelUseCase = new ExcelToolsUseCase(xlsxEngine, realPdf, docxEngine);
+    const xlsxInput: DocumentInput = {
+      id: 'test-styled-xlsx',
+      name: 'timesheet.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      bytes: xlsxBytes,
+      sizeBytes: xlsxBytes.byteLength,
+    };
+
+    const docxOut = await excelUseCase.excelToWordOrHtml(xlsxInput, 'docx');
+    const docxZip = await JSZip.loadAsync(docxOut.artifact.bytes);
+    const docXml = await docxZip.file('word/document.xml')?.async('string');
+    expect(docXml).toContain('w:fill="333333"');
+    expect(docXml).toContain('w:fill="FF0000"');
+    expect(docXml).toContain('<w:color w:val="FFFFFF"/>');
+
+    const htmlOut = await excelUseCase.excelToWordOrHtml(xlsxInput, 'html');
+    expect(htmlOut.previewText).toContain('background-color:#333333');
+    expect(htmlOut.previewText).toContain('background-color:#FF0000');
+    expect(htmlOut.previewText).toContain('font-weight:700');
+    expect(htmlOut.previewText).toContain('<br/>');
+  });
+
+  it('ConvertDocumentUseCase pdf-to-html renders #333333/#FF0000 cell styles, <colgroup>, <br/> multi-line cells, and inline-image base64', async () => {
+    const colXs = [30, 58, 122, 312, 565];
+    const rowYs = [80, 102, 160, 182];
+    const styledPage: PageLayoutData = {
+      pageWidth: 595,
+      pageHeight: 842,
+      vectorLines: [
+        ...rowYs.map((y) => ({ x1: colXs[0], y1: y, x2: colXs[colXs.length - 1], y2: y })),
+        ...colXs.map((x) => ({ x1: x, y1: rowYs[0], x2: x, y2: rowYs[rowYs.length - 1] })),
+      ],
+      filledRects: [
+        {
+          x: colXs[0],
+          y: rowYs[0],
+          width: colXs[colXs.length - 1] - colXs[0],
+          height: rowYs[1] - rowYs[0],
+          colorHex: '333333',
+        },
+        {
+          x: colXs[0],
+          y: rowYs[2],
+          width: colXs[colXs.length - 1] - colXs[0],
+          height: rowYs[3] - rowYs[2],
+          colorHex: 'FF0000',
+        },
+      ],
+      embeddedImages: [
+        {
+          x: 30,
+          y: 22,
+          width: 110,
+          height: 36,
+          pngBytes: VALID_PNG_BYTES,
+          widthPx: 220,
+          heightPx: 72,
+        },
+      ],
+      items: [
+        item('No', 38, 86, 12, { fontSize: 9, isBold: true }),
+        item('Date', 78, 86, 24, { fontSize: 9, isBold: true }),
+        item('Location', 180, 86, 40, { fontSize: 9, isBold: true }),
+        item('Task List', 388, 86, 44, { fontSize: 9, isBold: true }),
+
+        item('1', 41, 118, 6, { fontSize: 9 }),
+        item('11-02-2026', 64, 118, 50, { fontSize: 9 }),
+        item('Menara BRIliant', 130, 118, 80, { fontSize: 9 }),
+        item('1. Sync API schema', 318, 112, 120, { fontSize: 9 }),
+        item('2. Deploy staging', 318, 130, 120, { fontSize: 9 }),
+
+        item('2', 41, 166, 6, { fontSize: 9 }),
+        item('14-02-2026', 64, 166, 50, { fontSize: 9 }),
+        item('Weekend', 130, 166, 42, { fontSize: 9 }),
+        item('OFF', 318, 166, 20, { fontSize: 9 }),
+      ],
+    };
+
+    const fakePdfEngine = {
+      extractPositionedTextPerPage: vi.fn(async () => [styledPage]),
+      renderPageToImage: vi.fn(async () => VALID_PNG_BYTES),
+    } as unknown as IPdfEngine;
+    const ocrEngine: IOcrEngine = { recognize: vi.fn(async () => '') };
+    const useCase = new ConvertDocumentUseCase(
+      fakePdfEngine,
+      ocrEngine,
+      docxEngine,
+      archiveEngine,
+      xlsxEngine
+    );
+
+    const htmlResult = await useCase.execute({
+      inputs: [makeDocInput('timesheet.pdf', new Uint8Array([1, 2, 3, 4]))],
+      format: 'pdf-to-html',
+      dpi: 150,
+      ocrMode: 'off',
+      ocrLanguage: 'ind+eng',
+    });
+
+    const html = new TextDecoder().decode(htmlResult.primaryArtifact.bytes);
+    expect(html).toContain('<colgroup>');
+    expect(html).toContain('background-color:#333333');
+    expect(html).toContain('background-color:#FF0000');
+    expect(html).toContain('color:#FFFFFF');
+    expect(html).toContain('1. Sync API schema<br/>2. Deploy staging');
+    expect(html).toContain('src="data:image/png;base64,');
   });
 });

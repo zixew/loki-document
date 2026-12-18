@@ -2,6 +2,7 @@ import type {
   DocumentInput,
   OutputArtifact,
   StructuredPage,
+  TableCellStyle,
   TableRowData,
 } from '@/domain/entities/Document';
 import type {
@@ -122,9 +123,37 @@ function isNumericCell(value: string): boolean {
   return clean.length > 0 && /^-?[\d.,]+%?$/.test(clean);
 }
 
+function buildHtmlCellStyleAttr(
+  style: TableCellStyle | undefined,
+  fallbackRight: boolean
+): string {
+  const parts: string[] = [];
+  if (style?.bgHex) {
+    parts.push(`background-color:#${style.bgHex};`);
+  }
+  if (style?.textHex) {
+    parts.push(`color:#${style.textHex};`);
+  }
+  if (style?.bold) {
+    parts.push('font-weight:700;');
+  }
+  const align = style?.align ?? (fallbackRight ? 'right' : undefined);
+  if (align && (style?.align || align !== 'left')) {
+    parts.push(`text-align:${align};`);
+  }
+  return parts.length > 0 ? ` style="${parts.join('')}"` : '';
+}
+
+function formatHtmlCellText(text: string): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br/>');
+}
+
 function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): StructuredPage {
-  const nonEmptyRows = sheet.rows.filter((r) => r.some((c) => (c ?? '').trim().length > 0));
-  if (nonEmptyRows.length === 0) {
+  const indexedRows = sheet.rows
+    .map((cells, origIdx) => ({ cells, origIdx }))
+    .filter(({ cells }) => cells.some((c) => (c ?? '').trim().length > 0));
+
+  if (indexedRows.length === 0) {
     return {
       pageNumber,
       blocks: [
@@ -134,7 +163,7 @@ function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): Struc
     };
   }
 
-  const colCount = Math.max(1, ...nonEmptyRows.map((r) => r.length));
+  const colCount = Math.max(1, ...indexedRows.map(({ cells }) => cells.length));
   const equalWidth = Math.floor(100 / colCount);
   const columnWidthsPct = Array.from({ length: colCount }, (_, idx) =>
     idx === colCount - 1 ? 100 - equalWidth * (colCount - 1) : equalWidth
@@ -144,8 +173,8 @@ function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): Struc
   for (let c = 0; c < colCount; c += 1) {
     let numericCount = 0;
     let filledCount = 0;
-    for (let r = 1; r < nonEmptyRows.length; r += 1) {
-      const val = (nonEmptyRows[r][c] ?? '').trim();
+    for (let r = 1; r < indexedRows.length; r += 1) {
+      const val = (indexedRows[r].cells[c] ?? '').trim();
       if (val) {
         filledCount += 1;
         if (isNumericCell(val)) {
@@ -158,12 +187,18 @@ function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): Struc
     );
   }
 
-  const rows: TableRowData[] = nonEmptyRows.map((cells, rowIdx) => {
+  const rows: TableRowData[] = indexedRows.map(({ cells, origIdx }, rowIdx) => {
     const padded = Array.from({ length: colCount }, (_, c) => cells[c] ?? '');
     const first = (padded[0] ?? '').trim().toLowerCase();
     const isHeader = rowIdx === 0;
     const isTotal = !isHeader && /^(total|jumlah|grand total|subtotal)\b/i.test(first);
-    return { cells: padded, isHeader, isTotal };
+    const rawRowStyles = sheet.cellStyles?.[origIdx];
+    const rowStyles = rawRowStyles
+      ? Array.from({ length: colCount }, (_, c) => rawRowStyles[c] ?? {})
+      : undefined;
+    return rowStyles
+      ? { cells: padded, isHeader, isTotal, cellStyles: rowStyles }
+      : { cells: padded, isHeader, isTotal };
   });
 
   return {
@@ -175,6 +210,7 @@ function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): Struc
         rows,
         columnWidthsPct,
         columnAligns,
+        hasExplicitBorders: true,
       },
     ],
   };
@@ -182,26 +218,33 @@ function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): Struc
 
 function sheetsToStandaloneHtml(title: string, sheets: ExcelSheetData[]): string {
   const sections = sheets.map((sheet) => {
-    const nonEmptyRows = sheet.rows.filter((r) => r.some((c) => (c ?? '').trim().length > 0));
-    if (nonEmptyRows.length === 0) {
+    const indexedRows = sheet.rows
+      .map((cells, origIdx) => ({ cells, origIdx }))
+      .filter(({ cells }) => cells.some((c) => (c ?? '').trim().length > 0));
+
+    if (indexedRows.length === 0) {
       return `<section><h2>${escapeHtml(sheet.name)}</h2><p>(Lembar kerja kosong)</p></section>`;
     }
 
-    const colCount = Math.max(1, ...nonEmptyRows.map((r) => r.length));
-    const headerCells = Array.from({ length: colCount }, (_, c) =>
-      `<th>${escapeHtml(nonEmptyRows[0][c] ?? '')}</th>`
-    ).join('');
+    const colCount = Math.max(1, ...indexedRows.map(({ cells }) => cells.length));
+    const headerEntry = indexedRows[0];
+    const headerStyles = sheet.cellStyles?.[headerEntry.origIdx];
+    const headerCells = Array.from({ length: colCount }, (_, c) => {
+      const styleAttr = buildHtmlCellStyleAttr(headerStyles?.[c], false);
+      return `<th${styleAttr}>${formatHtmlCellText(headerEntry.cells[c] ?? '')}</th>`;
+    }).join('');
 
-    const bodyRows = nonEmptyRows
+    const bodyRows = indexedRows
       .slice(1)
-      .map((row) => {
+      .map(({ cells: row, origIdx }) => {
         const first = (row[0] ?? '').trim().toLowerCase();
         const isTotal = /^(total|jumlah|grand total|subtotal)\b/i.test(first);
         const cls = isTotal ? ' class="total-row"' : '';
+        const rowStyles = sheet.cellStyles?.[origIdx];
         const tds = Array.from({ length: colCount }, (_, c) => {
           const val = row[c] ?? '';
-          const align = isNumericCell(val) ? ' style="text-align:right"' : '';
-          return `<td${align}>${escapeHtml(val)}</td>`;
+          const styleAttr = buildHtmlCellStyleAttr(rowStyles?.[c], isNumericCell(val));
+          return `<td${styleAttr}>${formatHtmlCellText(val)}</td>`;
         }).join('');
         return `<tr${cls}>${tds}</tr>`;
       })
@@ -600,10 +643,11 @@ export class ExcelToolsUseCase {
         for (const wb of workbooks) {
           for (const sheet of wb.data.sheets) {
             const uniqueName = sanitizeSheetName(sheet.name, usedNames);
-            outputSheets.push({
-              name: uniqueName,
-              rows: sheet.rows,
-            });
+            outputSheets.push(
+              sheet.cellStyles
+                ? { name: uniqueName, rows: sheet.rows, cellStyles: sheet.cellStyles }
+                : { name: uniqueName, rows: sheet.rows }
+            );
           }
         }
       } else {
