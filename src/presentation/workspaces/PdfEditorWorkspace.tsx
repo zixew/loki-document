@@ -14,6 +14,7 @@ import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
 import { PrivacyNotice } from '../components/PrivacyNotice';
+import { Stage3D } from '../components/Stage3D';
 import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
 import { usePurgeableSession } from '../hooks/usePurgeableSession';
@@ -152,6 +153,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const [isLoadingDoc, setIsLoadingDoc] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [dataClearedNotice, setDataClearedNotice] = useState(false);
 
@@ -1214,39 +1216,48 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   ];
 
   return (
-    <section className="workspace-page" aria-labelledby="editor-heading">
+    <section className="workspace-panel" aria-labelledby="editor-heading">
       {pages.length === 0 ? (
-        <div className="workspace-hero">
-          <div className="workspace-hero-top">
+        <>
+          <div className="tool-page-header">
             {onBackHome && (
               <button
                 type="button"
-                className="btn-back-home"
+                className="btn-ghost tool-page-back"
                 onClick={onBackHome}
               >
-                {t.common.backToHome}
+                &larr; {t.common.backToHome}
               </button>
             )}
-            <div className="workspace-hero-badge">
-              <ToolIcon id="editor" />
-              <span>PDF</span>
+            <div className="tool-page-title-row">
+              <div className="tool-icon-frame tool-icon-frame--editor tool-page-icon-frame">
+                <ToolIcon id="editor" />
+              </div>
+              <div>
+                <h1 id="editor-heading" className="workspace-title">
+                  {te.heading}
+                </h1>
+                <p className="workspace-desc">{te.subtitle}</p>
+              </div>
             </div>
           </div>
-          <h1 id="editor-heading" className="workspace-title">
-            {te.heading}
-          </h1>
-          <p className="workspace-subtitle">{te.subtitle}</p>
-        </div>
+
+          <PrivacyNotice
+            variant="local"
+            onNavigate={onNavigate}
+            className="workflow-privacy-notice"
+          />
+        </>
       ) : (
         <div className="adobe-top-bar">
           <div className="adobe-file-meta">
             {onBackHome && (
               <button
                 type="button"
-                className="btn-back-home"
+                className="btn-ghost tool-page-back"
                 onClick={onBackHome}
               >
-                {t.common.backToHome}
+                &larr; {t.common.backToHome}
               </button>
             )}
             <h1 id="editor-heading" className="adobe-compact-title">
@@ -1325,12 +1336,49 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       )}
 
       {!isLoadingDoc && pages.length === 0 && (
-        <div className="workflow-card workflow-card--centered">
-          <div
-            className="dropzone"
-            onDragOver={(e) => e.preventDefault()}
+        <div className="workflow-upload-stage surface-pane">
+          <div className="workflow-upload-head">
+            <div className="workflow-upload-pill">
+              <ToolIcon id="editor" className="workflow-upload-icon" />
+              <span>{te.heading}</span>
+            </div>
+          </div>
+
+          <Stage3D
+            mode="empty"
+            formatTag="EDITOR PDF"
+            title={te.emptyTitle}
+            metaLeft={`0 ${t.common.pagesShort}`}
+            metaRight=".PDF"
+            captionLeft={t.common.dropOrPickFile}
+            captionRight={t.common.localOnly}
+            motionPaused={motionPaused}
+            isDragOver={isDragOver}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
             onDrop={(e) => {
               e.preventDefault();
+              setIsDragOver(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) {
+                void handleOpenPdf(file);
+              }
+            }}
+          />
+
+          <div
+            className={`dropzone workflow-upload-dropzone${isDragOver ? ' is-dragover' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOver(false);
               const file = e.dataTransfer.files?.[0];
               if (file) {
                 void handleOpenPdf(file);
@@ -1351,11 +1399,6 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               </button>
             </div>
           </div>
-          <PrivacyNotice
-            variant="local"
-            onNavigate={onNavigate}
-            className="workflow-privacy-notice"
-          />
         </div>
       )}
 

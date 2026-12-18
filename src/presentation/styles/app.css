@@ -3889,12 +3889,18 @@ input[type="checkbox"] {
   overflow: hidden;
 }
 
-/* Align privacy notice width cleanly with single-column workspace cards */
+/* Align privacy notice width pixel-for-pixel with .workflow-upload-stage (780px) */
 .workflow-privacy-notice,
 .workspace-panel > .privacy-notice {
   width: 100%;
-  max-width: 860px;
+  max-width: 780px;
   margin-inline: auto;
+}
+
+/* Keep upload stage compact so CTA fits above footer on 800px laptop screens */
+.workflow-upload-stage {
+  padding: var(--space-5);
+  gap: var(--space-4);
 }
 
 /* Prevent 3D stage paper title from clipping mid-word */
