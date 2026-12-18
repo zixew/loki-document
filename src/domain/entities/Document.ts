@@ -28,10 +28,46 @@ export interface PositionedTextItem {
   isItalic: boolean;
 }
 
+export interface PdfVectorLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface PdfFilledRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 6-char uppercase hex without '#', e.g. 'FF0000' */
+  colorHex: string;
+}
+
+export interface PdfEmbeddedImage {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pngBytes: Uint8Array;
+  widthPx: number;
+  heightPx: number;
+}
+
+export interface TableCellStyle {
+  bgHex?: string;
+  textHex?: string;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+
 export interface PageLayoutData {
   pageWidth: number;
   pageHeight: number;
   items: PositionedTextItem[];
+  vectorLines?: PdfVectorLine[];
+  filledRects?: PdfFilledRect[];
+  embeddedImages?: PdfEmbeddedImage[];
   fallbackImageBytes?: Uint8Array;
   fallbackImageWidth?: number;
   fallbackImageHeight?: number;
@@ -41,6 +77,7 @@ export interface TableRowData {
   cells: string[];
   isHeader: boolean;
   isTotal: boolean;
+  cellStyles?: TableCellStyle[];
 }
 
 export type StructuredBlock =
@@ -57,6 +94,15 @@ export type StructuredBlock =
       rows: TableRowData[];
       columnWidthsPct: number[];
       columnAligns: ('left' | 'center' | 'right')[];
+      fontSizePt?: number;
+      hasExplicitBorders?: boolean;
+    }
+  | {
+      kind: 'inline-image';
+      imageBytes: Uint8Array;
+      widthPt: number;
+      heightPt: number;
+      align?: 'left' | 'center' | 'right';
     }
   | {
       kind: 'page-image';

@@ -26,6 +26,10 @@ import {
 } from '@/domain/errors/DomainError';
 import type { IImageCompressor, IPdfEngine } from '@/domain/ports/Engines';
 import { ensurePdfJsWorker } from './PdfJsSetup';
+import {
+  extractPageVectorsAndImages,
+  type PdfJsPageLike,
+} from './PdfVectorExtractor';
 
 const A4_WIDTH = 595.28;
 const A4_HEIGHT = 841.89;
@@ -419,10 +423,35 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
           });
         }
 
+        let vectorLines;
+        let filledRects;
+        let embeddedImages;
+        try {
+          const extracted = await extractPageVectorsAndImages(
+            page as unknown as PdfJsPageLike,
+            viewport,
+            pdfjs.OPS
+          );
+          if (extracted.vectorLines.length > 0) {
+            vectorLines = extracted.vectorLines;
+          }
+          if (extracted.filledRects.length > 0) {
+            filledRects = extracted.filledRects;
+          }
+          if (extracted.embeddedImages.length > 0) {
+            embeddedImages = extracted.embeddedImages;
+          }
+        } catch {
+          // Never allow vector/image extraction failures to break text extraction
+        }
+
         pages.push({
           pageWidth: viewport.width,
           pageHeight: viewport.height,
           items,
+          ...(vectorLines ? { vectorLines } : {}),
+          ...(filledRects ? { filledRects } : {}),
+          ...(embeddedImages ? { embeddedImages } : {}),
         });
       }
       return pages;

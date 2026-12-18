@@ -395,4 +395,161 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
     const visualXml = await visualZip.file('word/document.xml')?.async('string');
     expect(visualXml).toContain('<w:drawing>');
   });
+
+  it('reconstructs Indocyber 7-column bordered timesheet with multi-line Task List, shading (#333333/#FF0000), and embedded logo into faithful DOCX', async () => {
+    // 7 columns -> 8 vertical gridlines; 4 rows -> 5 horizontal gridlines
+    const colXs = [30, 58, 122, 162, 202, 312, 510, 565];
+    const rowYs = [80, 102, 124, 214, 236];
+
+    const vectorLines = [
+      ...rowYs.map((y) => ({ x1: colXs[0], y1: y, x2: colXs[colXs.length - 1], y2: y })),
+      ...colXs.map((x) => ({ x1: x, y1: rowYs[0], x2: x, y2: rowYs[rowYs.length - 1] })),
+    ];
+
+    const filledRects = [
+      // Dark header row (#333333)
+      {
+        x: colXs[0],
+        y: rowYs[0],
+        width: colXs[colXs.length - 1] - colXs[0],
+        height: rowYs[1] - rowYs[0],
+        colorHex: '333333',
+      },
+      // Red weekend row (#FF0000)
+      {
+        x: colXs[0],
+        y: rowYs[3],
+        width: colXs[colXs.length - 1] - colXs[0],
+        height: rowYs[4] - rowYs[3],
+        colorHex: 'FF0000',
+      },
+    ];
+
+    const items: PositionedTextItem[] = [
+      // Row 0: Header
+      item('No', 38, 86, 12, { fontSize: 9, isBold: true }),
+      item('Date', 78, 86, 24, { fontSize: 9, isBold: true }),
+      item('In', 136, 86, 12, { fontSize: 9, isBold: true }),
+      item('Out', 174, 86, 16, { fontSize: 9, isBold: true }),
+      item('Location', 238, 86, 40, { fontSize: 9, isBold: true }),
+      item('Task List', 388, 86, 44, { fontSize: 9, isBold: true }),
+      item('Status', 522, 86, 30, { fontSize: 9, isBold: true }),
+
+      // Row 1: Standard single-line day
+      item('1', 41, 108, 6, { fontSize: 9 }),
+      item('10-02-2026', 64, 108, 50, { fontSize: 9 }),
+      item('8:00', 132, 108, 22, { fontSize: 9 }),
+      item('17:00', 170, 108, 24, { fontSize: 9 }),
+      item('Menara BRIliant Lt. 37', 206, 108, 98, { fontSize: 9 }),
+      item('Standup & sprint planning', 318, 108, 120, { fontSize: 9 }),
+      item('WFO', 528, 108, 20, { fontSize: 9 }),
+
+      // Row 2: Tall row (y: 124..214) with vertically-centered '2',
+      // bottom-aligned date/in/out/location, and 5-line Task List
+      item('2', 41, 164, 6, { fontSize: 9 }),
+      item('11-02-2026', 64, 198, 50, { fontSize: 9 }),
+      item('7:30', 132, 198, 22, { fontSize: 9 }),
+      item('16:30', 170, 198, 24, { fontSize: 9 }),
+      item('Menara BRIliant Lt. 37', 206, 198, 98, { fontSize: 9 }),
+      item('1. Sync API gateway schema', 318, 130, 140, { fontSize: 9 }),
+      item('2. Fix OAuth token refresh', 318, 146, 135, { fontSize: 9 }),
+      item('3. Review PR #412 security', 318, 162, 140, { fontSize: 9 }),
+      item('4. Deploy staging build v2.4', 318, 178, 145, { fontSize: 9 }),
+      item('5. Update QA regression sheet', 318, 194, 150, { fontSize: 9 }),
+      item('WFO', 528, 198, 20, { fontSize: 9 }),
+
+      // Row 3: Weekend row (#FF0000)
+      item('3', 41, 220, 6, { fontSize: 9 }),
+      item('14-02-2026', 64, 220, 50, { fontSize: 9 }),
+      item('Weekend', 318, 220, 42, { fontSize: 9 }),
+      item('OFF', 528, 220, 20, { fontSize: 9 }),
+    ];
+
+    const timesheetPage: PageLayoutData = {
+      pageWidth: 595,
+      pageHeight: 842,
+      items,
+      vectorLines,
+      filledRects,
+      embeddedImages: [
+        {
+          x: 30,
+          y: 22,
+          width: 110,
+          height: 36,
+          pngBytes: VALID_PNG_BYTES,
+          widthPx: 220,
+          heightPx: 72,
+        },
+      ],
+    };
+
+    const structured = analyzePageLayout(timesheetPage, 1);
+
+    const inlineImages = structured.blocks.filter((b) => b.kind === 'inline-image');
+    const tables = structured.blocks.filter((b) => b.kind === 'table');
+
+    expect(inlineImages).toHaveLength(1);
+    expect(tables).toHaveLength(1);
+    expect(structured.blocks[0].kind).toBe('inline-image');
+    expect(structured.blocks[1].kind).toBe('table');
+
+    const table = tables[0];
+    expect(table.hasExplicitBorders).toBe(true);
+    expect(table.rows).toHaveLength(4);
+    expect(table.columnWidthsPct).toHaveLength(7);
+    expect(table.columnWidthsPct.reduce((a, b) => a + b, 0)).toBe(100);
+
+    // Header row shading & contrast text color
+    expect(table.rows[0].isHeader).toBe(true);
+    expect(table.rows[0].cellStyles?.[0]?.bgHex).toBe('333333');
+    expect(table.rows[0].cellStyles?.[0]?.textHex).toBe('FFFFFF');
+
+    // Row 2: all 7 columns unified in ONE row with 5-line Task List
+    expect(table.rows[2].cells[0]).toBe('2');
+    expect(table.rows[2].cells[1]).toBe('11-02-2026');
+    expect(table.rows[2].cells[2]).toBe('7:30');
+    expect(table.rows[2].cells[3]).toBe('16:30');
+    expect(table.rows[2].cells[4]).toBe('Menara BRIliant Lt. 37');
+    expect(table.rows[2].cells[5].split('\n')).toEqual([
+      '1. Sync API gateway schema',
+      '2. Fix OAuth token refresh',
+      '3. Review PR #412 security',
+      '4. Deploy staging build v2.4',
+      '5. Update QA regression sheet',
+    ]);
+    expect(table.rows[2].cells[6]).toBe('WFO');
+
+    // Row 3: weekend row shading
+    expect(table.rows[3].cellStyles?.[0]?.bgHex).toBe('FF0000');
+
+    // Verify generated DOCX XML & embedded media
+    const docxBytes = await docxEngine.generateStructuredDocx('Indocyber Timesheet', [
+      structured,
+    ]);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const docXml = await zip.file('word/document.xml')?.async('string');
+    expect(docXml).toBeDefined();
+    expect(docXml).toContain('w:fill="333333"');
+    expect(docXml).toContain('w:fill="FF0000"');
+    expect(docXml).toContain('<w:color w:val="FFFFFF"/>');
+    expect(docXml).toContain('1. Sync API gateway schema');
+    expect(docXml).toContain('5. Update QA regression sheet');
+    expect(docXml).toContain('<w:drawing>');
+
+    // Multi-line Task List cell should emit 5 separate <w:p> paragraphs inside that <w:tc>
+    const taskCell = docXml
+      ?.split('<w:tc>')
+      .find((chunk) => chunk.includes('1. Sync API gateway schema'))
+      ?.split('</w:tc>')[0];
+    expect(taskCell).toBeDefined();
+    expect(taskCell).toContain('5. Update QA regression sheet');
+    const paragraphCount = (taskCell?.match(/<w:p[ >]/g) ?? []).length;
+    expect(paragraphCount).toBe(5);
+
+    const mediaFiles = Object.keys(zip.files).filter((k) =>
+      k.startsWith('word/media/')
+    );
+    expect(mediaFiles.length).toBeGreaterThanOrEqual(1);
+  });
 });
