@@ -1,8 +1,10 @@
-import type { DocumentInput } from '@/domain/entities/Document';
+import type { DocumentInput, OutputArtifact } from '@/domain/entities/Document';
 import {
+  MAX_EXTRACTED_FRAMES,
   calculateMediaStats,
   computeTargetBitrates,
   type AudioCompressOptions,
+  type AudioConvertOptions,
   type MediaEngineOutput,
   type MediaProbeResult,
   type MediaProgress,
@@ -10,7 +12,9 @@ import {
   type NoMediaOptions,
   type VideoCompressOptions,
   type VideoConvertOptions,
+  type VideoFramesResult,
   type VideoToAudioOptions,
+  type VideoToFramesOptions,
   type VideoToGifOptions,
   type VideoTransformOptions,
   type VideoTrimOptions,
@@ -21,9 +25,10 @@ import {
   DomainError,
   InvalidFileError,
 } from '@/domain/errors/DomainError';
-import type { IMediaEngine } from '@/domain/ports/Engines';
-import { stripExtension } from '@/application/services/FileNameHelper';
+import type { IArchiveEngine, IMediaEngine } from '@/domain/ports/Engines';
+import { getExtension, stripExtension } from '@/application/services/FileNameHelper';
 import {
+  MAX_MEDIA_BYTES,
   assertCompressOptions,
   assertGifRange,
   assertMergeInputs,
@@ -46,7 +51,10 @@ function safeBaseName(fileName: string): string {
 }
 
 export class MediaToolsUseCase {
-  constructor(private readonly engine: IMediaEngine) {}
+  constructor(
+    private readonly engine: IMediaEngine,
+    private readonly archiveEngine?: IArchiveEngine
+  ) {}
 
   public async probe(input: DocumentInput): Promise<MediaProbeResult> {
     assertValidVideoOrAudio(input);
@@ -228,6 +236,135 @@ export class MediaToolsUseCase {
     );
   }
 
+  public async convertAudio(
+    input: DocumentInput,
+    options: AudioConvertOptions,
+    onProgress?: MediaProgressListener,
+    signal?: AbortSignal
+  ): Promise<MediaResult> {
+    assertValidConvertibleAudio(input);
+    return this.run(input, 'konversi', onProgress, signal, (p, s) =>
+      this.engine.convertAudio(input, options, p, s)
+    );
+  }
+
+  public async videoToFrames(
+    input: DocumentInput,
+    options: VideoToFramesOptions,
+    onProgress?: MediaProgressListener,
+    signal?: AbortSignal
+  ): Promise<VideoFramesResult> {
+    assertValidVideo(input);
+    checkMediaAbort(signal);
+
+    if (options.mode === 'single') {
+      const ts = options.timestampSec ?? 0;
+      if (!Number.isFinite(ts) || ts < 0) {
+        throw new InvalidFileError('Waktu cuplikan frame tidak boleh negatif.');
+      }
+    } else {
+      const interval = options.intervalSec ?? 1;
+      if (!Number.isFinite(interval) || interval <= 0) {
+        throw new InvalidFileError('Interval ekstraksi frame harus lebih besar dari 0 detik.');
+      }
+    }
+
+    const clampedOptions: VideoToFramesOptions =
+      options.mode === 'interval'
+        ? {
+            ...options,
+            maxFrames: Math.max(
+              1,
+              Math.min(
+                MAX_EXTRACTED_FRAMES,
+                Math.floor(options.maxFrames ?? MAX_EXTRACTED_FRAMES)
+              )
+            ),
+          }
+        : options;
+
+    const emit = (progress: MediaProgress): void => {
+      onProgress?.({
+        ratio: Math.min(1, Math.max(0, progress.ratio)),
+        stage: progress.stage,
+      });
+    };
+
+    emit({ ratio: 0, stage: 'preparing' });
+
+    let frames: MediaEngineOutput[];
+    try {
+      frames = await this.engine.videoToFrames(input, clampedOptions, emit, signal);
+    } catch (err) {
+      if (signal?.aborted || err instanceof CancelledError) {
+        throw new CancelledError();
+      }
+      if (err instanceof DomainError) {
+        throw err;
+      }
+      throw new ConversionFailedError(
+        err instanceof Error
+          ? `Ekstraksi frame video gagal: ${err.message}`
+          : 'Ekstraksi frame video gagal.'
+      );
+    }
+
+    checkMediaAbort(signal);
+
+    if (!frames || frames.length === 0) {
+      throw new ConversionFailedError('Mesin media tidak menghasilkan frame gambar.');
+    }
+
+    const base = safeBaseName(input.name);
+    const individualArtifacts: OutputArtifact[] = frames.map((frame, idx) => {
+      const tag = String(idx + 1).padStart(2, '0');
+      return {
+        fileName: `${base}-frame-${tag}.${frame.extension}`,
+        mimeType: frame.mimeType,
+        bytes: frame.bytes,
+        sizeBytes: frame.bytes.byteLength,
+        pageCount: 1,
+      };
+    });
+
+    if (individualArtifacts.length === 1) {
+      emit({ ratio: 1, stage: 'done' });
+      return {
+        primaryArtifact: individualArtifacts[0],
+        individualArtifacts,
+        frameCount: 1,
+      };
+    }
+
+    if (!this.archiveEngine) {
+      throw new ConversionFailedError('Mesin pengemasan ZIP tidak tersedia untuk frame video.');
+    }
+
+    const zipBytes = await this.archiveEngine.createZip(
+      individualArtifacts.map((art) => ({
+        fileName: art.fileName,
+        bytes: art.bytes,
+      }))
+    );
+    checkMediaAbort(signal);
+
+    const primaryArtifact: OutputArtifact = {
+      fileName: `${base}-frames-${options.format}.zip`,
+      mimeType: 'application/zip',
+      bytes: zipBytes,
+      sizeBytes: zipBytes.byteLength,
+      pageCount: individualArtifacts.length,
+    };
+
+    emit({ ratio: 1, stage: 'done' });
+
+    return {
+      primaryArtifact,
+      individualArtifacts,
+      frameCount: individualArtifacts.length,
+    };
+  }
+
   private async run(
     namingSource: DocumentInput,
     suffix: string,
@@ -293,6 +430,35 @@ function assertValidTargetSizeKb(targetSizeKb: number | undefined): void {
   if (targetSizeKb !== undefined && (!Number.isFinite(targetSizeKb) || targetSizeKb <= 0)) {
     throw new InvalidFileError('Target ukuran berkas harus lebih besar dari 0 KB.');
   }
+}
+
+function assertValidConvertibleAudio(input: DocumentInput): void {
+  const ext = getExtension(input?.name ?? '');
+  if (ext === 'webm') {
+    if (!input || !input.bytes || input.bytes.byteLength === 0) {
+      throw new InvalidFileError('Berkas audio kosong atau tidak dapat dibaca.');
+    }
+    const mime = (input.mimeType ?? '').toLowerCase();
+    if (
+      mime !== '' &&
+      mime !== 'application/octet-stream' &&
+      mime !== 'audio/webm' &&
+      mime !== 'video/webm'
+    ) {
+      throw new InvalidFileError(
+        `Tipe berkas "${input.mimeType}" untuk "${input.name}" bukan audio yang didukung.`
+      );
+    }
+    const size = input.sizeBytes || input.bytes.byteLength;
+    if (size > MAX_MEDIA_BYTES) {
+      const mb = (size / (1024 * 1024)).toFixed(1);
+      throw new InvalidFileError(
+        `Berkas "${input.name}" berukuran ${mb} MB. Batas pemrosesan di peramban adalah 500 MB.`
+      );
+    }
+    return;
+  }
+  assertValidAudio(input);
 }
 
 function assertValidVideoOrAudio(input: DocumentInput): void {

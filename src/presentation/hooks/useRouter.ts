@@ -13,17 +13,6 @@ function getCurrentRoute(): RouteDefinition {
   return resolveRoute(window.location.pathname);
 }
 
-function scrollToTopInstant(): void {
-  if (typeof window === 'undefined' || typeof window.scrollTo !== 'function') {
-    return;
-  }
-  try {
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  } catch {
-    // Fallback for test environments where scrollTo options are not implemented
-  }
-}
-
 export function useRouter(): {
   route: RouteDefinition;
   navigate: (path: RoutePath, options?: { replace?: boolean }) => void;
@@ -42,7 +31,6 @@ export function useRouter(): {
             window.history.pushState(null, '', nextRoute.path);
           }
         }
-        scrollToTopInstant();
       }
       setRoute(nextRoute);
     },
@@ -63,7 +51,6 @@ export function useRouter(): {
     }
     const handlePopState = () => {
       setRoute(resolveRoute(window.location.pathname));
-      scrollToTopInstant();
     };
     window.addEventListener('popstate', handlePopState);
     return () => {

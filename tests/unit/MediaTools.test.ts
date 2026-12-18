@@ -64,6 +64,14 @@ function fakeEngine(overrides: Partial<IMediaEngine> = {}): IMediaEngine {
     transformVideo: vi.fn(async () => out),
     mergeVideos: vi.fn(async () => out),
     compressAudio: vi.fn(async () => ({ ...out, mimeType: 'audio/mpeg', extension: 'mp3' })),
+    convertAudio: vi.fn(async (_i, opts) => ({
+      ...out,
+      mimeType: opts.format === 'flac' ? 'audio/flac' : 'audio/mpeg',
+      extension: opts.format,
+    })),
+    videoToFrames: vi.fn(async (_i, opts) => [
+      { ...out, mimeType: `image/${opts.format === 'jpg' ? 'jpeg' : opts.format}`, extension: opts.format },
+    ]),
     probe: vi.fn(async () => ({ durationSec: 60, width: 1920, height: 1080 })),
     ...overrides,
   };

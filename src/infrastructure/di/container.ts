@@ -12,8 +12,10 @@ import { RequestYouTubeDownloadUseCase } from '@/application/use-cases/RequestYo
 import { MediaToolsUseCase } from '@/application/use-cases/MediaToolsUseCase';
 import { WordToolsUseCase } from '@/application/use-cases/WordToolsUseCase';
 import { ExcelToolsUseCase } from '@/application/use-cases/ExcelToolsUseCase';
+import { ImageToolsUseCase } from '@/application/use-cases/ImageToolsUseCase';
 import { JsZipAdapter } from '../archive/JsZipAdapter';
 import { DocxEngineAdapter } from '../docx/DocxEngineAdapter';
+import { ImageConvertAdapter } from '../image/ImageConvertAdapter';
 import { TesseractOcrAdapter } from '../ocr/TesseractOcrAdapter';
 import { FfmpegMediaAdapter } from '../media/FfmpegMediaAdapter';
 import { OfficeCompressionAdapter } from '../office/OfficeCompressionAdapter';
@@ -32,6 +34,7 @@ const supportGateway = new HttpSupportGateway();
 const youtubeGateway = new HttpYouTubeGateway();
 const mediaEngine = new FfmpegMediaAdapter();
 const officeCompressor = new OfficeCompressionAdapter(pdfEngine);
+const imageConverter = new ImageConvertAdapter();
 
 export const container = {
   pageRangeParser,
@@ -50,13 +53,20 @@ export const container = {
   trackSupportTicketUseCase: new TrackSupportTicketUseCase(supportGateway),
   fetchYouTubeMetadataUseCase: new FetchYouTubeMetadataUseCase(youtubeGateway),
   requestYouTubeDownloadUseCase: new RequestYouTubeDownloadUseCase(youtubeGateway),
-  wordToolsUseCase: new WordToolsUseCase(docxEngine),
-  excelToolsUseCase: new ExcelToolsUseCase(xlsxEngine, pdfEngine),
+  wordToolsUseCase: new WordToolsUseCase(docxEngine, pdfEngine, archiveEngine),
+  excelToolsUseCase: new ExcelToolsUseCase(xlsxEngine, pdfEngine, docxEngine),
+  imageToolsUseCase: new ImageToolsUseCase(
+    imageConverter,
+    pdfEngine,
+    docxEngine,
+    ocrEngine,
+    archiveEngine
+  ),
   compressFilesUseCase: new CompressFilesUseCase(
     pdfEngine,
     pdfEngine,
     archiveEngine,
     officeCompressor
   ),
-  mediaToolsUseCase: new MediaToolsUseCase(mediaEngine),
+  mediaToolsUseCase: new MediaToolsUseCase(mediaEngine, archiveEngine),
 };

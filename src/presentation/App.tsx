@@ -1,14 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppFooter } from './components/AppFooter';
 import { TopBar } from './components/TopBar';
 import { useRouter } from './hooks/useRouter';
-import { useI18n } from './i18n/I18nContext';
 import { CategoryWorkspace } from './workspaces/CategoryWorkspace';
 import { CompressWorkspace } from './workspaces/CompressWorkspace';
 import { ConvertWorkspace } from './workspaces/ConvertWorkspace';
 import { DashboardWorkspace } from './workspaces/DashboardWorkspace';
 import { ExcelToolsWorkspace } from './workspaces/ExcelToolsWorkspace';
+import { ImageToolsWorkspace } from './workspaces/ImageToolsWorkspace';
 import { MergeSplitWorkspace } from './workspaces/MergeSplitWorkspace';
 import { PdfEditorWorkspace } from './workspaces/PdfEditorWorkspace';
+import { PdfToTextWorkspace } from './workspaces/PdfToTextWorkspace';
 import { PrivacyWorkspace } from './workspaces/PrivacyWorkspace';
 import { SupportWorkspace } from './workspaces/SupportWorkspace';
 import { VideoToolsWorkspace } from './workspaces/VideoToolsWorkspace';
@@ -46,7 +48,7 @@ function getInitialReducedMotion(): boolean {
 
 export const App: React.FC = () => {
   const { route, navigate } = useRouter();
-  const { t } = useI18n();
+  const mainRef = useRef<HTMLElement | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
     getInitialReducedMotion
@@ -83,20 +85,17 @@ export const App: React.FC = () => {
     );
   }, [prefersReducedMotion]);
 
-  const handleFloatingNav =
-    (path: RoutePath) => (event: React.MouseEvent<HTMLAnchorElement>) => {
-      if (
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey ||
-        event.button !== 0
-      ) {
-        return;
-      }
-      event.preventDefault();
-      navigate(path);
-    };
+  useEffect(() => {
+    const mainEl = mainRef.current;
+    if (!mainEl) {
+      return;
+    }
+    if (typeof mainEl.scrollTo === 'function') {
+      mainEl.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    } else {
+      mainEl.scrollTop = 0;
+    }
+  }, [route.path]);
 
   return (
     <div className="app-shell">
@@ -108,7 +107,8 @@ export const App: React.FC = () => {
         }
       />
 
-      <main className="main-stage">
+      <main ref={mainRef} className="main-stage">
+        <div className="main-stage-inner">
         {route.kind === 'dashboard' && (
           <DashboardWorkspace
             motionPaused={prefersReducedMotion}
@@ -176,6 +176,7 @@ export const App: React.FC = () => {
             mode={route.mode}
             motionPaused={prefersReducedMotion}
             onBackCategory={() => navigate('/kategori/word')}
+            onNavigate={(path) => navigate(path as RoutePath)}
           />
         )}
         {route.kind === 'excel-tool' && (
@@ -184,6 +185,23 @@ export const App: React.FC = () => {
             mode={route.mode}
             motionPaused={prefersReducedMotion}
             onBackCategory={() => navigate('/kategori/excel')}
+            onNavigate={(path) => navigate(path as RoutePath)}
+          />
+        )}
+        {route.kind === 'image-tool' && (
+          <ImageToolsWorkspace
+            key={route.mode}
+            mode={route.mode}
+            motionPaused={prefersReducedMotion}
+            onBackCategory={() => navigate('/kategori/gambar')}
+            onNavigate={navigate}
+          />
+        )}
+        {route.kind === 'pdf-to-text' && (
+          <PdfToTextWorkspace
+            motionPaused={prefersReducedMotion}
+            onBackCategory={() => navigate('/kategori/pdf')}
+            onNavigate={navigate}
           />
         )}
         {route.kind === 'video-tool' && (
@@ -207,45 +225,10 @@ export const App: React.FC = () => {
             onBackToTools={() => navigate('/')}
           />
         )}
+        </div>
       </main>
 
-      <div className="floating-utility-bar">
-        {route.kind !== 'privacy' && (
-          <a
-            href="/privasi"
-            className="floating-privacy-btn"
-            aria-label={t.privacy.page.heading}
-            onClick={handleFloatingNav('/privasi')}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 20 20"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M10 2.5L4 5v4.5c0 4 2.6 6.8 6 8 3.4-1.2 6-4 6-8V5l-6-2.5Z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>{t.privacy.learnMore}</span>
-          </a>
-        )}
-        {route.kind !== 'support' && (
-          <a
-            href="/bantuan"
-            className="floating-support-btn"
-            aria-label={t.topbar.helpFabAria}
-            onClick={handleFloatingNav('/bantuan')}
-          >
-            <span className="floating-support-dot" aria-hidden="true" />
-            <span>{t.topbar.helpFab}</span>
-          </a>
-        )}
-      </div>
+      <AppFooter currentPath={route.path} onNavigate={navigate} />
     </div>
   );
 };

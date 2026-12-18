@@ -4,17 +4,21 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
 html {
-  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
 }
 
 body {
-  margin: 0;
-  min-height: 100vh;
-  overflow-x: clip;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);

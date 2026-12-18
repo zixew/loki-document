@@ -41,7 +41,14 @@ export type ToolKey =
   | 'video-mute'
   | 'video-transform'
   | 'video-merge'
-  | 'audio-compress';
+  | 'audio-compress'
+  | 'image-convert'
+  | 'image-to-text'
+  | 'word-to-image'
+  | 'excel-to-word'
+  | 'pdf-to-text'
+  | 'audio-convert'
+  | 'video-to-frames';
 
 export type I18nCategoryId = CategoryId | 'video';
 
@@ -59,7 +66,14 @@ export type I18nRoutePath =
   | '/bisukan-video'
   | '/ubah-video'
   | '/gabung-video'
-  | '/kompres-audio';
+  | '/kompres-audio'
+  | '/konversi-gambar'
+  | '/gambar-ke-teks'
+  | '/word-ke-gambar'
+  | '/excel-ke-word'
+  | '/pdf-ke-teks'
+  | '/konversi-audio'
+  | '/video-ke-gambar';
 
 export type PrivacyNoticeVariant = 'local' | 'done' | 'youtube' | 'support';
 
@@ -174,6 +188,12 @@ export interface Messages {
     helpFab: string;
     helpFabAria: string;
   };
+  footer: {
+    localNote: string;
+    privacyLink: string;
+    supportLink: string;
+    ariaLabel: string;
+  };
   routes: Record<I18nRoutePath, string>;
   categories: Record<I18nCategoryId, CategoryCopy>;
   tools: Record<ToolKey, ToolCopy>;
@@ -269,6 +289,30 @@ export interface Messages {
       help: string;
     };
     startButton: string;
+    pdfToText: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      loaderTitle: string;
+      loaderSubtitle: string;
+      emptyTitle: string;
+      emptyCaption: string;
+      dropTitle: string;
+      dropHint: string;
+      pickButton: string;
+      sampleButton: string;
+      stageCaption: string;
+      replaceButton: string;
+      formatLabel: string;
+      formatAria: string;
+      txtOption: string;
+      mdOption: string;
+      htmlOption: string;
+      actionButton: string;
+      previewTitle: string;
+      resultSummary: string;
+      error: string;
+    };
   };
   compress: {
     steps: {
@@ -663,6 +707,28 @@ export interface Messages {
       error: string;
       defaultTitle: string;
     };
+    wordToImage: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      loaderTitle: string;
+      loaderSubtitle: string;
+      emptyTitle: string;
+      emptyCaption: string;
+      dropTitle: string;
+      dropHint: string;
+      pickButton: string;
+      sampleButton: string;
+      stageCaption: string;
+      replaceButton: string;
+      formatLabel: string;
+      formatAria: string;
+      dpiLabel: string;
+      dpiAria: string;
+      actionButton: string;
+      resultSummary: string;
+      error: string;
+    };
   };
   excelTools: {
     backLabel: string;
@@ -767,6 +833,33 @@ export interface Messages {
       actionButton: string;
       resultSummary: string;
       defaultOutputName: string;
+      error: string;
+    };
+    tsv: {
+      label: string;
+      help: string;
+    };
+    excelToWord: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      loaderTitle: string;
+      loaderSubtitle: string;
+      emptyTitle: string;
+      emptyCaption: string;
+      dropTitle: string;
+      dropHint: string;
+      pickButton: string;
+      sampleButton: string;
+      stageCaption: string;
+      replaceButton: string;
+      formatLabel: string;
+      formatAria: string;
+      docxOption: string;
+      htmlOption: string;
+      actionButton: string;
+      previewTitle: string;
+      resultSummary: string;
       error: string;
     };
   };
@@ -1040,6 +1133,107 @@ export interface Messages {
       subtitle: string;
       stageTag: string;
       actionButton: string;
+    };
+    audioConvert: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      actionButton: string;
+      formatLabel: string;
+      bitrateLabel: string;
+      sampleRateLabel: string;
+      dropHint: string;
+      hint: string;
+    };
+    videoToFrames: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      actionButton: string;
+      modeLabel: string;
+      modeSingle: string;
+      modeInterval: string;
+      timestampLabel: string;
+      intervalLabel: string;
+      formatLabel: string;
+      maxFramesLabel: string;
+      hint: string;
+      readyPlural: string;
+    };
+  };
+  imageTools: {
+    backLabel: string;
+    backToCategoryButton: string;
+    noFileLoaded: string;
+    stageFilesReady: string;
+    unsupportedError: string;
+    addImagesButton: string;
+    replaceImageButton: string;
+    sampleImageButton: string;
+    targetFormatLabel: string;
+    targetFormatAria: string;
+    formats: {
+      png: string;
+      jpg: string;
+      webp: string;
+      bmp: string;
+      ico: string;
+    };
+    icoSizeLabel: string;
+    icoSizeAria: string;
+    icoSizeHelp: string;
+    jpgBackgroundLabel: string;
+    jpgBackgroundAria: string;
+    jpgBgWhite: string;
+    jpgBgBlack: string;
+    jpgBgCustom: string;
+    jpgBackgroundHelp: string;
+    qualityLabel: string;
+    qualityHelp: string;
+    resizeLabel: string;
+    resizeAria: string;
+    resizeOriginal: string;
+    resizeCustom: string;
+    widthLabel: string;
+    heightLabel: string;
+    lockAspectLabel: string;
+    ocrLangLabel: string;
+    ocrLangAria: string;
+    ocrLangInd: string;
+    ocrLangEng: string;
+    ocrLangIndEng: string;
+    convert: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      dropTitle: string;
+      dropHint: string;
+      loadingTitle: string;
+      loadingSubtitle: string;
+      startButton: string;
+      startPluralButton: string;
+      anotherButton: string;
+      readySingle: string;
+      readyPlural: string;
+      failed: string;
+    };
+    ocr: {
+      heading: string;
+      subtitle: string;
+      stageTag: string;
+      dropTitle: string;
+      dropHint: string;
+      loadingTitle: string;
+      loadingSubtitle: string;
+      scanningProgress: string;
+      startButton: string;
+      anotherButton: string;
+      copyTextButton: string;
+      downloadTxtButton: string;
+      readyTitle: string;
+      previewTitle: string;
+      emptyTextNotice: string;
+      failed: string;
     };
   };
 }

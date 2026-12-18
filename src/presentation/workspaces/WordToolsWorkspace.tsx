@@ -1,13 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { DocumentInput } from '@/domain/entities/Document';
-import type { WordExportTarget } from '@/domain/entities/OfficeTools';
+import type {
+  DocumentInput,
+  DpiOption,
+  ImageExportFormat,
+  OutputArtifact,
+} from '@/domain/entities/Document';
+import type {
+  WordExportTarget,
+  WordSourceKind,
+} from '@/domain/entities/OfficeTools';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
 import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
-import { useArtifactUrl } from '../hooks/useObjectUrl';
+import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
 import { usePurgeableSession } from '../hooks/usePurgeableSession';
 import { fmt, useI18n } from '../i18n/I18nContext';
 import type { WordToolMode } from '../routing/routes';
@@ -80,7 +88,11 @@ const MODE_ICON: Record<WordToolMode, ToolIconId> = {
   'to-text': 'word-to-text',
   'to-html': 'word-to-html',
   'from-markdown': 'text-to-word',
+  'to-image': 'word-to-image',
 };
+
+const WORD_IMAGE_FORMATS: readonly ImageExportFormat[] = ['png', 'jpg', 'webp'];
+const WORD_IMAGE_DPIS: readonly DpiOption[] = [150, 300];
 
 const FORMAT_BADGE = {
   docx: 'DOCX',
@@ -88,7 +100,16 @@ const FORMAT_BADGE = {
   txtMd: 'TXT / MD',
   md: 'MD',
   txt: 'TXT',
+  img: 'PNG / JPG / WebP',
 } as const;
+
+function inferWordSourceKind(fileName: string): WordSourceKind {
+  const ext = getFileExtension(fileName);
+  if (ext === 'html' || ext === 'htm') return 'html';
+  if (ext === 'rtf') return 'rtf';
+  if (ext === 'txt') return 'txt';
+  return 'md';
+}
 
 export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   mode,
@@ -105,7 +126,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         ? tw.toText
         : mode === 'to-html'
           ? tw.toHtml
-          : tw.fromMarkdown;
+          : mode === 'to-image'
+            ? tw.wordToImage
+            : tw.fromMarkdown;
   const iconId = MODE_ICON[mode];
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +159,10 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
 
   const [docTitle, setDocTitle] = useState('Laporan-Ringkas-Redaksi');
   const [markdownText, setMarkdownText] = useState(SAMPLE_MARKDOWN);
+  const [sourceKind, setSourceKind] = useState<WordSourceKind>('md');
+
+  const [imageFormat, setImageFormat] = useState<ImageExportFormat>('png');
+  const [imageDpi, setImageDpi] = useState<DpiOption>(150);
 
   const {
     artifact,
@@ -144,10 +171,21 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     clear: clearOutput,
   } = useArtifactUrl();
 
+  const {
+    result: imageBundle,
+    urls: imageBundleUrls,
+    setBundle: setImageBundle,
+    clear: clearImageBundle,
+  } = useArtifactBundleUrls<{
+    primaryArtifact: OutputArtifact;
+    individualArtifacts: OutputArtifact[];
+  }>();
+
   const { purgeNow } = usePurgeableSession(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     clearOutput();
+    clearImageBundle();
     setPreviewText('');
     setWordCount(0);
     setCharCount(0);
@@ -159,6 +197,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     setIsLoadingFiles(false);
     if (mode === 'from-markdown') {
       setMarkdownText('');
+      setSourceKind('md');
     }
   });
 
@@ -193,6 +232,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
 
   const clearResultAndPreview = () => {
     clearOutput();
+    clearImageBundle();
     setPreviewText('');
     setWordCount(0);
     setCharCount(0);
@@ -340,6 +380,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     try {
       const text = await file.text();
       setMarkdownText(text);
+      setSourceKind(inferWordSourceKind(file.name));
       const base = file.name.replace(/\.[^/.]+$/, '').trim();
       if (base) {
         setDocTitle(base);
@@ -442,9 +483,10 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     clearResultAndPreview();
 
     try {
-      const output = await container.wordToolsUseCase.markdownToWord(
+      const output = await container.wordToolsUseCase.textOrHtmlToWord(
         docTitle.trim() || tw.fromMarkdown.defaultTitle,
         markdownText,
+        sourceKind,
         controller.signal
       );
       if (controller.signal.aborted) {
@@ -457,6 +499,45 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       }
       setErrorMessage(
         err instanceof DomainError ? err.message : tw.fromMarkdown.error
+      );
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsProcessing(false);
+      }
+    }
+  };
+
+  const handleExecuteWordToImage = async () => {
+    if (!sourceDoc) {
+      return;
+    }
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setIsProcessing(true);
+    setErrorMessage('');
+    clearResultAndPreview();
+
+    try {
+      const res = await container.wordToolsUseCase.wordToImages(
+        sourceDoc,
+        imageFormat,
+        imageDpi,
+        controller.signal
+      );
+      if (controller.signal.aborted) {
+        return;
+      }
+      setImageBundle(res);
+      setSourceDoc(null);
+    } catch (err) {
+      if (err instanceof CancelledError) {
+        return;
+      }
+      setErrorMessage(
+        err instanceof DomainError ? err.message : tw.wordToImage.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -489,7 +570,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     clearResultAndPreview();
     if (mode === 'merge') {
       setMergeQueue([]);
-    } else if (mode === 'to-text' || mode === 'to-html') {
+    } else if (mode === 'to-text' || mode === 'to-html' || mode === 'to-image') {
       setSourceDoc(null);
     }
   };
@@ -499,16 +580,20 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     setDataClearedNotice(true);
   };
 
-  const hasResult = Boolean(artifact && downloadUrl);
+  const activeArtifact =
+    mode === 'to-image' ? (imageBundle?.primaryArtifact ?? null) : artifact;
+  const activeDownloadUrl =
+    mode === 'to-image' ? (imageBundleUrls?.primary ?? null) : downloadUrl;
+  const hasResult = Boolean(activeArtifact && activeDownloadUrl);
   const isUploadStage =
     !isProcessing &&
     !hasResult &&
     ((mode === 'merge' && mergeQueue.length === 0) ||
-      ((mode === 'to-text' || mode === 'to-html') && !sourceDoc));
+      ((mode === 'to-text' || mode === 'to-html' || mode === 'to-image') && !sourceDoc));
 
   const acceptAttr =
     mode === 'from-markdown'
-      ? '.md,.txt,text/markdown,text/plain'
+      ? '.md,.txt,.html,.htm,.rtf,text/markdown,text/plain,text/html,application/rtf'
       : '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
   return (
@@ -575,7 +660,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         </div>
       )}
 
-      {!isProcessing && hasResult && artifact && downloadUrl && (
+      {!isProcessing && hasResult && activeArtifact && activeDownloadUrl && (
         <div className="workflow-result-stage">
           <div
             className="surface-pane workflow-result-card office-result-card"
@@ -604,22 +689,26 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 {t.common.fileReadyToDownload}
               </h2>
               <p className="workflow-result-summary">
-                <strong>{artifact.fileName}</strong> (
+                <strong>{activeArtifact.fileName}</strong> (
                 {mode === 'merge'
-                  ? fmt(tw.merge.resultSummary, { count: artifact.pageCount })
-                  : mode === 'to-text' || mode === 'to-html'
-                    ? fmt(tw.toText.resultSummary, { words: wordCount, chars: charCount })
-                    : ''}
-                {formatBytes(artifact.sizeBytes)})
+                  ? fmt(tw.merge.resultSummary, { count: activeArtifact.pageCount })
+                  : mode === 'to-image'
+                    ? fmt(tw.wordToImage.resultSummary, {
+                        count: imageBundle?.individualArtifacts.length ?? 1,
+                      })
+                    : mode === 'to-text' || mode === 'to-html'
+                      ? fmt(tw.toText.resultSummary, { words: wordCount, chars: charCount })
+                      : ''}
+                {formatBytes(activeArtifact.sizeBytes)})
               </p>
 
               <div className="workflow-result-actions">
                 <a
-                  href={downloadUrl}
-                  download={artifact.fileName}
+                  href={activeDownloadUrl}
+                  download={activeArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  {fmt(t.common.downloadFile, { name: artifact.fileName })}
+                  {fmt(t.common.downloadFile, { name: activeArtifact.fileName })}
                 </a>
                 {previewText && (
                   <button
@@ -631,6 +720,31 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   </button>
                 )}
               </div>
+
+              {mode === 'to-image' &&
+                imageBundle &&
+                imageBundleUrls &&
+                imageBundle.individualArtifacts.length > 1 && (
+                  <div className="result-list">
+                    {imageBundle.individualArtifacts.map((item, idx) => (
+                      <div key={`${item.fileName}-${idx}`} className="result-row">
+                        <div className="result-row-info">
+                          <span className="result-row-name">{item.fileName}</span>
+                          <span className="result-row-meta">
+                            {formatBytes(item.sizeBytes)}
+                          </span>
+                        </div>
+                        <a
+                          href={imageBundleUrls.individuals[idx]}
+                          download={item.fileName}
+                          className="btn-secondary"
+                        >
+                          {t.common.download}
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
               <div className="workflow-result-secondary">
                 <button
@@ -732,7 +846,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 ? tw.merge.emptyTitle
                 : mode === 'to-html'
                   ? tw.toHtml.emptyTitle
-                  : tw.toText.emptyTitle
+                  : mode === 'to-image'
+                    ? tw.wordToImage.emptyTitle
+                    : tw.toText.emptyTitle
             }
             metaLeft={mode === 'merge' ? `0 ${t.common.files}` : FORMAT_BADGE.docx}
             metaRight={
@@ -740,14 +856,18 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 ? FORMAT_BADGE.html
                 : mode === 'to-text'
                   ? FORMAT_BADGE.txtMd
-                  : FORMAT_BADGE.docx
+                  : mode === 'to-image'
+                    ? FORMAT_BADGE.img
+                    : FORMAT_BADGE.docx
             }
             captionLeft={
               mode === 'merge'
                 ? tw.merge.emptyCaption
                 : mode === 'to-html'
                   ? tw.toHtml.emptyCaption
-                  : tw.toText.emptyCaption
+                  : mode === 'to-image'
+                    ? tw.wordToImage.emptyCaption
+                    : tw.toText.emptyCaption
             }
             captionRight={t.common.localOnly}
             motionPaused={motionPaused}
@@ -803,14 +923,18 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     ? tw.merge.dropTitle
                     : mode === 'to-html'
                       ? tw.toHtml.dropTitle
-                      : tw.toText.dropTitle}
+                      : mode === 'to-image'
+                        ? tw.wordToImage.dropTitle
+                        : tw.toText.dropTitle}
                 </span>
                 <span className="dropzone-hint">
                   {mode === 'merge'
                     ? tw.merge.dropHint
                     : mode === 'to-html'
                       ? tw.toHtml.dropHint
-                      : tw.toText.dropHint}
+                      : mode === 'to-image'
+                        ? tw.wordToImage.dropHint
+                        : tw.toText.dropHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -823,7 +947,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     ? tw.merge.pickButton
                     : mode === 'to-html'
                       ? tw.toHtml.pickButton
-                      : tw.toText.pickButton}
+                      : mode === 'to-image'
+                        ? tw.wordToImage.pickButton
+                        : tw.toText.pickButton}
                 </button>
                 <button
                   type="button"
@@ -838,7 +964,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     ? tw.merge.sampleButton
                     : mode === 'to-html'
                       ? tw.toHtml.sampleButton
-                      : tw.toText.sampleButton}
+                      : mode === 'to-image'
+                        ? tw.wordToImage.sampleButton
+                        : tw.toText.sampleButton}
                 </button>
               </div>
             </div>
@@ -1003,7 +1131,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
 
       {!isProcessing &&
         !hasResult &&
-        (mode === 'to-text' || mode === 'to-html') &&
+        (mode === 'to-text' || mode === 'to-html' || mode === 'to-image') &&
         sourceDoc && (
           <div className="merge-grid">
             <div className="surface-pane stage-pane">
@@ -1015,14 +1143,18 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 metaRight={
                   mode === 'to-html'
                     ? FORMAT_BADGE.html
-                    : textTarget === 'md'
-                      ? FORMAT_BADGE.md
-                      : FORMAT_BADGE.txt
+                    : mode === 'to-image'
+                      ? `${imageFormat.toUpperCase()} | ${imageDpi} DPI`
+                      : textTarget === 'md'
+                        ? FORMAT_BADGE.md
+                        : FORMAT_BADGE.txt
                 }
                 captionLeft={
                   mode === 'to-html'
                     ? tw.toHtml.stageCaption
-                    : tw.toText.stageCaption
+                    : mode === 'to-image'
+                      ? tw.wordToImage.stageCaption
+                      : tw.toText.stageCaption
                 }
                 captionRight={t.common.localOnly}
                 motionPaused={motionPaused}
@@ -1055,7 +1187,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   >
                     {mode === 'to-html'
                       ? tw.toHtml.replaceButton
-                      : tw.toText.replaceButton}
+                      : mode === 'to-image'
+                        ? tw.wordToImage.replaceButton
+                        : tw.toText.replaceButton}
                   </button>
                   <button
                     type="button"
@@ -1094,6 +1228,49 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   </div>
                   <p className="control-help">{tw.toText.formatHelp}</p>
                 </div>
+              ) : mode === 'to-image' ? (
+                <>
+                  <div className="control-group">
+                    <span className="control-label">{tw.wordToImage.formatLabel}</span>
+                    <div
+                      className="youtube-audio-mode"
+                      role="group"
+                      aria-label={tw.wordToImage.formatAria}
+                    >
+                      {WORD_IMAGE_FORMATS.map((fmtOpt) => (
+                        <button
+                          key={fmtOpt}
+                          type="button"
+                          className="category-pill"
+                          aria-pressed={imageFormat === fmtOpt}
+                          onClick={() => setImageFormat(fmtOpt)}
+                        >
+                          {fmtOpt.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="control-group">
+                    <span className="control-label">{tw.wordToImage.dpiLabel}</span>
+                    <div
+                      className="youtube-audio-mode"
+                      role="group"
+                      aria-label={tw.wordToImage.dpiAria}
+                    >
+                      {WORD_IMAGE_DPIS.map((dpiOpt) => (
+                        <button
+                          key={dpiOpt}
+                          type="button"
+                          className="category-pill"
+                          aria-pressed={imageDpi === dpiOpt}
+                          onClick={() => setImageDpi(dpiOpt)}
+                        >
+                          {dpiOpt} DPI
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
               ) : (
                 <div className="control-group">
                   <span className="control-label">{tw.toHtml.standaloneLabel}</span>
@@ -1107,14 +1284,18 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   className="btn-primary controls-cta-full"
                   disabled={isLoadingFiles}
                   onClick={() =>
-                    void handleExecuteExtract(
-                      mode === 'to-html' ? 'html' : textTarget
-                    )
+                    mode === 'to-image'
+                      ? void handleExecuteWordToImage()
+                      : void handleExecuteExtract(
+                          mode === 'to-html' ? 'html' : textTarget
+                        )
                   }
                 >
                   {mode === 'to-html'
                     ? tw.toHtml.actionButton
-                    : tw.toText.actionButton}
+                    : mode === 'to-image'
+                      ? tw.wordToImage.actionButton
+                      : tw.toText.actionButton}
                 </button>
               </div>
             </aside>
@@ -1151,6 +1332,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => {
                     setMarkdownText(SAMPLE_MARKDOWN);
+                    setSourceKind('md');
                     setDocTitle('Laporan-Ringkas-Redaksi');
                     setErrorMessage('');
                     setDataClearedNotice(false);
@@ -1163,6 +1345,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   className="btn-ghost"
                   onClick={() => {
                     setMarkdownText('');
+                    setSourceKind('md');
                     setErrorMessage('');
                   }}
                 >

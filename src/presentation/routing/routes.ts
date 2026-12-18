@@ -13,9 +13,16 @@ export type CategoryRoutePath =
 
 export type CompressMode = 'pdf' | 'image' | 'word' | 'excel';
 
-export type WordToolMode = 'merge' | 'to-text' | 'to-html' | 'from-markdown';
+export type WordToolMode =
+  | 'merge'
+  | 'to-text'
+  | 'to-html'
+  | 'from-markdown'
+  | 'to-image';
 
-export type ExcelToolMode = 'to-csv' | 'from-csv' | 'to-pdf' | 'merge';
+export type ExcelToolMode = 'to-csv' | 'from-csv' | 'to-pdf' | 'merge' | 'to-word';
+
+export type ImageToolMode = 'convert' | 'ocr';
 
 export type VideoToolMode =
   | 'compress'
@@ -26,7 +33,9 @@ export type VideoToolMode =
   | 'mute'
   | 'transform'
   | 'merge'
-  | 'compress-audio';
+  | 'compress-audio'
+  | 'convert-audio'
+  | 'to-frames';
 
 export type RoutePath =
   | '/'
@@ -64,6 +73,13 @@ export type RoutePath =
   | '/ubah-video'
   | '/gabung-video'
   | '/kompres-audio'
+  | '/konversi-audio'
+  | '/video-ke-gambar'
+  | '/konversi-gambar'
+  | '/gambar-ke-teks'
+  | '/pdf-ke-teks'
+  | '/word-ke-gambar'
+  | '/excel-ke-word'
   | '/privasi'
   | '/bantuan';
 
@@ -108,7 +124,8 @@ export type RouteDefinition =
         | '/gabung-word'
         | '/word-to-text'
         | '/word-to-html'
-        | '/text-to-word';
+        | '/text-to-word'
+        | '/word-ke-gambar';
       kind: 'word-tool';
       mode: WordToolMode;
       title: string;
@@ -118,7 +135,8 @@ export type RouteDefinition =
         | '/excel-to-csv'
         | '/csv-to-excel'
         | '/excel-to-pdf'
-        | '/gabung-excel';
+        | '/gabung-excel'
+        | '/excel-ke-word';
       kind: 'excel-tool';
       mode: ExcelToolMode;
       title: string;
@@ -133,11 +151,20 @@ export type RouteDefinition =
         | '/bisukan-video'
         | '/ubah-video'
         | '/gabung-video'
-        | '/kompres-audio';
+        | '/kompres-audio'
+        | '/konversi-audio'
+        | '/video-ke-gambar';
       kind: 'video-tool';
       mode: VideoToolMode;
       title: string;
     }
+  | {
+      path: '/konversi-gambar' | '/gambar-ke-teks';
+      kind: 'image-tool';
+      mode: ImageToolMode;
+      title: string;
+    }
+  | { path: '/pdf-ke-teks'; kind: 'pdf-to-text'; title: string }
   | { path: '/privasi'; kind: 'privacy'; title: string }
   | { path: '/bantuan'; kind: 'support'; title: string };
 
@@ -377,6 +404,47 @@ export const ROUTES: readonly RouteDefinition[] = [
     kind: 'video-tool',
     mode: 'compress-audio',
     title: 'Kompres Audio | LokiDocument',
+  },
+  {
+    path: '/konversi-audio',
+    kind: 'video-tool',
+    mode: 'convert-audio',
+    title: 'Konversi Audio | LokiDocument',
+  },
+  {
+    path: '/video-ke-gambar',
+    kind: 'video-tool',
+    mode: 'to-frames',
+    title: 'Video ke Gambar | LokiDocument',
+  },
+  {
+    path: '/konversi-gambar',
+    kind: 'image-tool',
+    mode: 'convert',
+    title: 'Konversi Gambar | LokiDocument',
+  },
+  {
+    path: '/gambar-ke-teks',
+    kind: 'image-tool',
+    mode: 'ocr',
+    title: 'Gambar ke Teks (OCR) | LokiDocument',
+  },
+  {
+    path: '/pdf-ke-teks',
+    kind: 'pdf-to-text',
+    title: 'PDF ke Teks / MD / HTML | LokiDocument',
+  },
+  {
+    path: '/word-ke-gambar',
+    kind: 'word-tool',
+    mode: 'to-image',
+    title: 'Word ke Gambar | LokiDocument',
+  },
+  {
+    path: '/excel-ke-word',
+    kind: 'excel-tool',
+    mode: 'to-word',
+    title: 'Excel ke Word & HTML | LokiDocument',
   },
   {
     path: '/privasi',

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentInput } from '@/domain/entities/Document';
 import type {
   CsvDelimiter,
+  ExcelDocumentTarget,
   ExcelExportTarget,
   ExcelMergeMode,
   ExcelToPdfOptions,
@@ -59,7 +60,7 @@ interface QueuedExcelItem {
   workbook: ExcelWorkbookData;
 }
 
-type ExportFormatChoice = 'csv-comma' | 'csv-semicolon' | 'json';
+type ExportFormatChoice = 'csv-comma' | 'csv-semicolon' | 'tsv' | 'json';
 
 const SAMPLE_CSV_DATA = `Kode,Produk,Kategori,Unit Terjual,Harga Satuan,Total (Rp)
 SKU-001,Kertas Folio 80gsm,Kertas,120,55000,6600000
@@ -72,13 +73,18 @@ const MODE_ICON: Record<ExcelToolMode, ToolIconId> = {
   'from-csv': 'csv-to-excel',
   'to-pdf': 'excel-to-pdf',
   merge: 'excel-merge',
+  'to-word': 'excel-to-word',
 };
 
 const FORMAT_BADGE = {
   xlsx: 'XLSX',
-  csvJson: 'CSV / JSON',
+  csvJson: 'CSV / TSV / JSON',
   pdf: 'PDF',
+  docxHtml: 'DOCX / HTML',
+  docx: 'DOCX',
+  html: 'HTML',
   csv: 'CSV',
+  tsv: 'TSV',
   json: 'JSON',
   csvComma: 'CSV (,)',
   csvSemicolon: 'CSV (;)',
@@ -101,7 +107,9 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         ? tx.fromCsv
         : mode === 'to-pdf'
           ? tx.toPdf
-          : tx.merge;
+          : mode === 'to-word'
+            ? tx.excelToWord
+            : tx.merge;
   const iconId = MODE_ICON[mode];
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -127,6 +135,13 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   const [orientation, setOrientation] =
     useState<ExcelToPdfOptions['orientation']>('landscape');
 
+  const [wordSourceDoc, setWordSourceDoc] = useState<DocumentInput | null>(null);
+  const [wordTarget, setWordTarget] = useState<ExcelDocumentTarget>('docx');
+  const [resultSheetCount, setResultSheetCount] = useState(0);
+  const [htmlPreviewTab, setHtmlPreviewTab] = useState<'rendered' | 'source'>(
+    'rendered'
+  );
+
   const [rawDataText, setRawDataText] = useState(SAMPLE_CSV_DATA);
   const [customSheetName, setCustomSheetName] = useState(() => tx.fromCsv.defaultSheetName);
   const [csvSourceName, setCsvSourceName] = useState('Data-Spreadsheet.csv');
@@ -151,8 +166,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     setPreviewText('');
     setResultRowCount(0);
     setResultColCount(0);
+    setResultSheetCount(0);
     setCopiedPreview(false);
     setSourceExcel(null);
+    setWordSourceDoc(null);
     setSelectedSheetIndex(0);
     setMergeQueue([]);
     setErrorMessage('');
@@ -202,6 +219,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     setPreviewText('');
     setResultRowCount(0);
     setResultColCount(0);
+    setResultSheetCount(0);
     setCopiedPreview(false);
   };
 
@@ -213,9 +231,21 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
 
     try {
       const doc = await readFileToDocumentInput(file);
-      const workbook = await container.excelToolsUseCase.inspectXlsx(doc);
-      setSourceExcel({ doc, workbook });
-      setSelectedSheetIndex(0);
+      if (mode === 'to-word') {
+        const lower = file.name.toLowerCase();
+        if (
+          !lower.endsWith('.csv') &&
+          !lower.endsWith('.tsv') &&
+          !lower.endsWith('.json')
+        ) {
+          await container.excelToolsUseCase.inspectXlsx(doc);
+        }
+        setWordSourceDoc(doc);
+      } else {
+        const workbook = await container.excelToolsUseCase.inspectXlsx(doc);
+        setSourceExcel({ doc, workbook });
+        setSelectedSheetIndex(0);
+      }
     } catch (err) {
       setErrorMessage(
         err instanceof DomainError ? err.message : tx.readError
@@ -233,9 +263,13 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
 
     try {
       const doc = await container.excelToolsUseCase.createSampleXlsx();
-      const workbook = await container.excelToolsUseCase.inspectXlsx(doc);
-      setSourceExcel({ doc, workbook });
-      setSelectedSheetIndex(0);
+      if (mode === 'to-word') {
+        setWordSourceDoc(doc);
+      } else {
+        const workbook = await container.excelToolsUseCase.inspectXlsx(doc);
+        setSourceExcel({ doc, workbook });
+        setSelectedSheetIndex(0);
+      }
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : tx.sampleError
@@ -374,7 +408,12 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     setErrorMessage('');
     clearResultAndPreview();
 
-    const target: ExcelExportTarget = exportChoice === 'json' ? 'json' : 'csv';
+    const target: ExcelExportTarget =
+      exportChoice === 'json'
+        ? 'json'
+        : exportChoice === 'tsv'
+          ? 'tsv'
+          : 'csv';
     const delimiter: CsvDelimiter =
       exportChoice === 'csv-semicolon' ? ';' : ',';
 
@@ -502,6 +541,46 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     }
   };
 
+  const handleExecuteToWord = async () => {
+    if (!wordSourceDoc) {
+      return;
+    }
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setIsProcessing(true);
+    setErrorMessage('');
+    clearResultAndPreview();
+
+    try {
+      const res = await container.excelToolsUseCase.excelToWordOrHtml(
+        wordSourceDoc,
+        wordTarget,
+        controller.signal
+      );
+      if (controller.signal.aborted) {
+        return;
+      }
+      setArtifact(res.artifact);
+      setPreviewText(res.previewText ?? '');
+      setResultSheetCount(res.sheetCount);
+      setWordSourceDoc(null);
+    } catch (err) {
+      if (err instanceof CancelledError) {
+        return;
+      }
+      setErrorMessage(
+        err instanceof DomainError ? err.message : tx.excelToWord.error
+      );
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsProcessing(false);
+      }
+    }
+  };
+
   const handleExecuteMerge = async () => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -564,6 +643,8 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     } else if (mode === 'to-csv' || mode === 'to-pdf') {
       setSourceExcel(null);
       setSelectedSheetIndex(0);
+    } else if (mode === 'to-word') {
+      setWordSourceDoc(null);
     }
   };
 
@@ -577,12 +658,15 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     !isProcessing &&
     !hasResult &&
     ((mode === 'merge' && mergeQueue.length === 0) ||
-      ((mode === 'to-csv' || mode === 'to-pdf') && !sourceExcel));
+      ((mode === 'to-csv' || mode === 'to-pdf') && !sourceExcel) ||
+      (mode === 'to-word' && !wordSourceDoc));
 
   const acceptAttr =
     mode === 'from-csv'
       ? '.csv,.json,text/csv,application/json,text/plain'
-      : '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      : mode === 'to-word'
+        ? '.xlsx,.csv,.tsv,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values,application/json'
+        : '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
   return (
     <section
@@ -685,7 +769,11 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                       })
                     : mode === 'to-pdf'
                       ? fmt(tx.toPdf.resultSummary, { pages: artifact.pageCount })
-                      : fmt(tx.merge.resultSummary, { sheets: artifact.pageCount })}
+                      : mode === 'to-word'
+                        ? fmt(tx.excelToWord.resultSummary, {
+                            sheets: resultSheetCount || artifact.pageCount,
+                          })
+                        : fmt(tx.merge.resultSummary, { sheets: artifact.pageCount })}
                 {formatBytes(artifact.sizeBytes)})
               </p>
 
@@ -743,10 +831,45 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               <div className="office-preview-block">
                 <div className="office-preview-header">
                   <span className="control-label">
-                    {fmt(tx.toCsv.previewTitle, { rows: resultRowCount })}
+                    {mode === 'to-word'
+                      ? tx.excelToWord.previewTitle
+                      : fmt(tx.toCsv.previewTitle, { rows: resultRowCount })}
                   </span>
+                  {mode === 'to-word' && (
+                    <div
+                      className="youtube-audio-mode"
+                      role="group"
+                      aria-label={t.wordTools.toHtml.previewModeAria}
+                    >
+                      <button
+                        type="button"
+                        className="category-pill"
+                        aria-pressed={htmlPreviewTab === 'rendered'}
+                        onClick={() => setHtmlPreviewTab('rendered')}
+                      >
+                        {t.wordTools.toHtml.renderedTab}
+                      </button>
+                      <button
+                        type="button"
+                        className="category-pill"
+                        aria-pressed={htmlPreviewTab === 'source'}
+                        onClick={() => setHtmlPreviewTab('source')}
+                      >
+                        {t.wordTools.toHtml.sourceTab}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <pre className="office-preview-pre">{previewText}</pre>
+                {mode === 'to-word' && htmlPreviewTab === 'rendered' ? (
+                  <iframe
+                    sandbox=""
+                    srcDoc={previewText}
+                    title={t.wordTools.toHtml.iframeTitle}
+                    className="office-html-iframe"
+                  />
+                ) : (
+                  <pre className="office-preview-pre">{previewText}</pre>
+                )}
               </div>
             )}
           </div>
@@ -770,7 +893,9 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 ? tx.merge.emptyTitle
                 : mode === 'to-pdf'
                   ? tx.toPdf.emptyTitle
-                  : tx.toCsv.emptyTitle
+                  : mode === 'to-word'
+                    ? tx.excelToWord.emptyTitle
+                    : tx.toCsv.emptyTitle
             }
             metaLeft={mode === 'merge' ? `0 ${t.common.files}` : FORMAT_BADGE.xlsx}
             metaRight={
@@ -778,14 +903,18 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 ? FORMAT_BADGE.csvJson
                 : mode === 'to-pdf'
                   ? FORMAT_BADGE.pdf
-                  : FORMAT_BADGE.xlsx
+                  : mode === 'to-word'
+                    ? FORMAT_BADGE.docxHtml
+                    : FORMAT_BADGE.xlsx
             }
             captionLeft={
               mode === 'merge'
                 ? tx.merge.emptyCaption
                 : mode === 'to-pdf'
                   ? tx.toPdf.emptyCaption
-                  : tx.toCsv.emptyCaption
+                  : mode === 'to-word'
+                    ? tx.excelToWord.emptyCaption
+                    : tx.toCsv.emptyCaption
             }
             captionRight={t.common.localOnly}
             motionPaused={motionPaused}
@@ -841,14 +970,18 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     ? tx.merge.dropTitle
                     : mode === 'to-pdf'
                       ? tx.toPdf.dropTitle
-                      : tx.toCsv.dropTitle}
+                      : mode === 'to-word'
+                        ? tx.excelToWord.dropTitle
+                        : tx.toCsv.dropTitle}
                 </span>
                 <span className="dropzone-hint">
                   {mode === 'merge'
                     ? tx.merge.dropHint
                     : mode === 'to-pdf'
                       ? tx.toPdf.dropHint
-                      : tx.toCsv.dropHint}
+                      : mode === 'to-word'
+                        ? tx.excelToWord.dropHint
+                        : tx.toCsv.dropHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -861,7 +994,9 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     ? tx.merge.pickButton
                     : mode === 'to-pdf'
                       ? tx.toPdf.pickButton
-                      : tx.toCsv.pickButton}
+                      : mode === 'to-word'
+                        ? tx.excelToWord.pickButton
+                        : tx.toCsv.pickButton}
                 </button>
                 <button
                   type="button"
@@ -876,7 +1011,9 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     ? tx.merge.sampleButton
                     : mode === 'to-pdf'
                       ? tx.toPdf.sampleButton
-                      : tx.toCsv.sampleButton}
+                      : mode === 'to-word'
+                        ? tx.excelToWord.sampleButton
+                        : tx.toCsv.sampleButton}
                 </button>
               </div>
             </div>
@@ -907,7 +1044,13 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               formatTag={tx.toCsv.stageTag}
               title={sourceExcel.doc.name}
               metaLeft={`${sourceExcel.workbook.sheets.length} ${t.common.sheets}`}
-              metaRight={exportChoice === 'json' ? FORMAT_BADGE.json : FORMAT_BADGE.csv}
+              metaRight={
+                exportChoice === 'json'
+                  ? FORMAT_BADGE.json
+                  : exportChoice === 'tsv'
+                    ? FORMAT_BADGE.tsv
+                    : FORMAT_BADGE.csv
+              }
               captionLeft={tx.toCsv.stageCaption}
               captionRight={formatBytes(sourceExcel.doc.sizeBytes)}
               motionPaused={motionPaused}
@@ -1000,13 +1143,23 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 <button
                   type="button"
                   className="category-pill"
+                  aria-pressed={exportChoice === 'tsv'}
+                  onClick={() => setExportChoice('tsv')}
+                >
+                  {tx.tsv.label}
+                </button>
+                <button
+                  type="button"
+                  className="category-pill"
                   aria-pressed={exportChoice === 'json'}
                   onClick={() => setExportChoice('json')}
                 >
                   {FORMAT_BADGE.json}
                 </button>
               </div>
-              <p className="control-help">{tx.toCsv.semicolonHelp}</p>
+              <p className="control-help">
+                {exportChoice === 'tsv' ? tx.tsv.help : tx.toCsv.semicolonHelp}
+              </p>
             </div>
 
             <div className="controls-cta-pin">
@@ -1263,6 +1416,97 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 onClick={() => void handleExecuteToPdf()}
               >
                 {tx.toPdf.actionButton}
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {!isProcessing && !hasResult && mode === 'to-word' && wordSourceDoc && (
+        <div className="merge-grid">
+          <div className="surface-pane stage-pane">
+            <Stage3D
+              mode="folio"
+              formatTag={tx.excelToWord.stageTag}
+              title={wordSourceDoc.name}
+              metaLeft={formatBytes(wordSourceDoc.sizeBytes)}
+              metaRight={
+                wordTarget === 'html' ? FORMAT_BADGE.html : FORMAT_BADGE.docx
+              }
+              captionLeft={tx.excelToWord.stageCaption}
+              captionRight={t.common.localOnly}
+              motionPaused={motionPaused}
+            />
+
+            {errorMessage && (
+              <div className="state-panel state-panel--error" role="alert">
+                <div className="state-heading-row">
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
+                </div>
+                <p className="control-help">{errorMessage}</p>
+              </div>
+            )}
+          </div>
+
+          <aside className="surface-pane controls-pane">
+            <div className="active-file-bar">
+              <div className="active-file-meta">
+                <span className="active-file-name">{wordSourceDoc.name}</span>
+                <span className="active-file-specs">
+                  {formatBytes(wordSourceDoc.sizeBytes)}
+                </span>
+              </div>
+              <div className="dropzone-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {tx.excelToWord.replaceButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleResetAll}
+                >
+                  {t.common.clear}
+                </button>
+              </div>
+            </div>
+
+            <div className="control-group">
+              <span className="control-label">{tx.excelToWord.formatLabel}</span>
+              <div
+                className="youtube-audio-mode"
+                role="group"
+                aria-label={tx.excelToWord.formatAria}
+              >
+                <button
+                  type="button"
+                  className="category-pill"
+                  aria-pressed={wordTarget === 'docx'}
+                  onClick={() => setWordTarget('docx')}
+                >
+                  {tx.excelToWord.docxOption}
+                </button>
+                <button
+                  type="button"
+                  className="category-pill"
+                  aria-pressed={wordTarget === 'html'}
+                  onClick={() => setWordTarget('html')}
+                >
+                  {tx.excelToWord.htmlOption}
+                </button>
+              </div>
+            </div>
+
+            <div className="controls-cta-pin">
+              <button
+                type="button"
+                className="btn-primary controls-cta-full"
+                onClick={() => void handleExecuteToWord()}
+              >
+                {tx.excelToWord.actionButton}
               </button>
             </div>
           </aside>

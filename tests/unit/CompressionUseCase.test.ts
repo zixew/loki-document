@@ -480,19 +480,26 @@ describe('Compression Suite (Domain, CompressFilesUseCase, Catalog)', () => {
   });
 
   describe('Tool Catalog Integrity', () => {
-    it('registers all compression and video tools for 33 tools total', () => {
-      expect(TOOL_CATALOG).toHaveLength(33);
-      expect(getToolsByCategory('pdf')).toHaveLength(9);
-      expect(getToolsByCategory('gambar')).toHaveLength(5);
-      expect(getToolsByCategory('word')).toHaveLength(7);
-      expect(getToolsByCategory('excel')).toHaveLength(6);
-      expect(getToolsByCategory('video')).toHaveLength(9);
+    it('registers all compression, video, and cross-extension tools for 40 tools total', () => {
+      expect(TOOL_CATALOG).toHaveLength(40);
+      expect(getToolsByCategory('pdf')).toHaveLength(10);
+      expect(getToolsByCategory('gambar')).toHaveLength(7);
+      expect(getToolsByCategory('word')).toHaveLength(8);
+      expect(getToolsByCategory('excel')).toHaveLength(7);
+      expect(getToolsByCategory('video')).toHaveLength(11);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-pdf')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-gambar')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-word')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-excel')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-video')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-audio')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/konversi-gambar')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/gambar-ke-teks')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/pdf-ke-teks')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/word-ke-gambar')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/excel-ke-word')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/konversi-audio')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/video-ke-gambar')).toBe(true);
     });
   });
 });

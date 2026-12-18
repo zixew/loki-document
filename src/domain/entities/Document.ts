@@ -7,6 +7,14 @@ export type ConversionFormat =
   | 'images-to-pdf'
   | 'text-to-pdf';
 
+export type PdfTextExportFormat = 'txt' | 'md' | 'html';
+
+export type ExtendedConversionFormat =
+  | ConversionFormat
+  | 'pdf-to-txt'
+  | 'pdf-to-md'
+  | 'pdf-to-html';
+
 export type DocxLayoutMode = 'structured' | 'exact-visual';
 
 export interface PositionedTextItem {
@@ -122,7 +130,7 @@ export interface OutputArtifact {
 
 export interface ConversionRequest {
   inputs: DocumentInput[];
-  format: ConversionFormat;
+  format: ExtendedConversionFormat;
   dpi: DpiOption;
   ocrMode: OcrMode;
   ocrLanguage: OcrLanguage;

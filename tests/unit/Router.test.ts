@@ -283,6 +283,54 @@ describe('Client-Side Route Resolution', () => {
       title: 'Kompres Audio | LokiDocument',
     });
 
+    expect(resolveRoute('/konversi-audio')).toEqual({
+      path: '/konversi-audio',
+      kind: 'video-tool',
+      mode: 'convert-audio',
+      title: 'Konversi Audio | LokiDocument',
+    });
+
+    expect(resolveRoute('/video-ke-gambar')).toEqual({
+      path: '/video-ke-gambar',
+      kind: 'video-tool',
+      mode: 'to-frames',
+      title: 'Video ke Gambar | LokiDocument',
+    });
+
+    expect(resolveRoute('/konversi-gambar')).toEqual({
+      path: '/konversi-gambar',
+      kind: 'image-tool',
+      mode: 'convert',
+      title: 'Konversi Gambar | LokiDocument',
+    });
+
+    expect(resolveRoute('/gambar-ke-teks')).toEqual({
+      path: '/gambar-ke-teks',
+      kind: 'image-tool',
+      mode: 'ocr',
+      title: 'Gambar ke Teks (OCR) | LokiDocument',
+    });
+
+    expect(resolveRoute('/pdf-ke-teks')).toEqual({
+      path: '/pdf-ke-teks',
+      kind: 'pdf-to-text',
+      title: 'PDF ke Teks / MD / HTML | LokiDocument',
+    });
+
+    expect(resolveRoute('/word-ke-gambar')).toEqual({
+      path: '/word-ke-gambar',
+      kind: 'word-tool',
+      mode: 'to-image',
+      title: 'Word ke Gambar | LokiDocument',
+    });
+
+    expect(resolveRoute('/excel-ke-word')).toEqual({
+      path: '/excel-ke-word',
+      kind: 'excel-tool',
+      mode: 'to-word',
+      title: 'Excel ke Word & HTML | LokiDocument',
+    });
+
     expect(resolveRoute('/privasi')).toEqual({
       path: '/privasi',
       kind: 'privacy',
@@ -295,7 +343,7 @@ describe('Client-Side Route Resolution', () => {
       title: 'Pusat Bantuan | LokiDocument',
     });
 
-    expect(ROUTES).toHaveLength(42);
+    expect(ROUTES).toHaveLength(49);
   });
 
   it('normalizes trailing slashes, uppercase paths, and query/hash fragments', () => {

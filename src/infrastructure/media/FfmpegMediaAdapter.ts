@@ -2,12 +2,14 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg';
 import type { DocumentInput } from '@/domain/entities/Document';
 import type {
   AudioCompressOptions,
+  AudioConvertOptions,
   MediaEngineOutput,
   MediaProbeResult,
   NoMediaOptions,
   VideoCompressOptions,
   VideoConvertOptions,
   VideoToAudioOptions,
+  VideoToFramesOptions,
   VideoToGifOptions,
   VideoTransformOptions,
   VideoTrimOptions,
@@ -19,6 +21,7 @@ import {
 import type { IMediaEngine, MediaProgressCallback } from '@/domain/ports/Engines';
 import {
   buildAudioCompressArgs,
+  buildAudioConvertArgs,
   buildConcatListContent,
   buildMergeConcatArgs,
   buildMergeNormalizeArgs,
@@ -26,6 +29,7 @@ import {
   buildVideoCompressArgs,
   buildVideoConvertArgs,
   buildVideoToAudioArgs,
+  buildVideoToFramesArgs,
   buildVideoToGifArgs,
   buildVideoTransformArgs,
   buildVideoTrimArgs,
@@ -171,6 +175,78 @@ export class FfmpegMediaAdapter implements IMediaEngine {
       (inName, outName) => buildAudioCompressArgs(inName, outName, options),
       options.format
     );
+  }
+
+  public convertAudio(
+    input: DocumentInput,
+    options: AudioConvertOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput> {
+    return this.runSingle(
+      input,
+      'audioconvert',
+      onProgress,
+      signal,
+      (inName, outName) => buildAudioConvertArgs(inName, outName, options),
+      options.format
+    );
+  }
+
+  public videoToFrames(
+    input: DocumentInput,
+    options: VideoToFramesOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput[]> {
+    return this.enqueue(async () => {
+      const job = await this.beginJob(signal);
+      const prefix = this.nextPrefix('frames');
+      const inName = virtualName(`${prefix}-in`, input.name);
+      const detach = this.attachProgress(job.ffmpeg, onProgress, 'frames');
+
+      try {
+        await this.writeTemp(job, inName, input.bytes);
+
+        if (options.mode === 'single') {
+          const outName = `${prefix}-frame-001.${options.format}`;
+          const { args, format } = buildVideoToFramesArgs(inName, outName, options);
+          job.tempFiles.push(outName);
+          await this.exec(job, args, signal);
+          const single = await this.readOutput(job.ffmpeg, outName, format);
+          return [single];
+        }
+
+        const pattern = `${prefix}-frame-%03d.${options.format}`;
+        const { args, format, maxFrames } = buildVideoToFramesArgs(inName, pattern, options);
+        await this.exec(job, args, signal);
+
+        const outputs: MediaEngineOutput[] = [];
+        for (let idx = 1; idx <= maxFrames; idx += 1) {
+          const frameName = `${prefix}-frame-${String(idx).padStart(3, '0')}.${options.format}`;
+          try {
+            const frame = await this.readOutput(job.ffmpeg, frameName, format);
+            job.tempFiles.push(frameName);
+            if (frame.bytes.byteLength > 0) {
+              outputs.push(frame);
+            }
+          } catch {
+            break;
+          }
+        }
+
+        if (outputs.length === 0) {
+          throw new ConversionFailedError('Tidak ada frame gambar yang berhasil diekstrak dari video.');
+        }
+
+        return outputs;
+      } catch (err) {
+        throw this.translateError(err, signal);
+      } finally {
+        detach();
+        await this.cleanup(job);
+      }
+    });
   }
 
   public mergeVideos(

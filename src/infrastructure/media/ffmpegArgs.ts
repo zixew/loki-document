@@ -1,16 +1,21 @@
 export { computeTargetBitrates } from '@/domain/entities/Media';
 
-import type {
-  AudioCompressOptions,
-  AudioExportFormat,
-  MediaProbeResult,
-  VideoCompressOptions,
-  VideoContainer,
-  VideoResolution,
-  VideoToAudioOptions,
-  VideoToGifOptions,
-  VideoTransformOptions,
-  VideoTrimOptions,
+import {
+  MAX_EXTRACTED_FRAMES,
+  type AudioCompressOptions,
+  type AudioConvertFormat,
+  type AudioConvertOptions,
+  type AudioExportFormat,
+  type MediaProbeResult,
+  type VideoCompressOptions,
+  type VideoContainer,
+  type VideoFrameFormat,
+  type VideoResolution,
+  type VideoToAudioOptions,
+  type VideoToFramesOptions,
+  type VideoToGifOptions,
+  type VideoTransformOptions,
+  type VideoTrimOptions,
 } from '@/domain/entities/Media';
 
 export interface MediaFormatInfo {
@@ -32,6 +37,13 @@ const AUDIO_MIME: Record<string, string> = {
   wav: 'audio/wav',
   m4a: 'audio/mp4',
   ogg: 'audio/ogg',
+  flac: 'audio/flac',
+};
+
+const FRAME_IMAGE_MIME: Record<VideoFrameFormat, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
 };
 
 export function videoMimeFor(extension: string): string {
@@ -198,7 +210,7 @@ export function formatSeconds(value: number): string {
 }
 
 export function audioCodecArgs(
-  format: AudioExportFormat | AudioCompressOptions['format'],
+  format: AudioExportFormat | AudioCompressOptions['format'] | AudioConvertFormat,
   bitrate?: string
 ): string[] {
   const rate = bitrate ? ['-b:a', `${bitrate}k`] : [];
@@ -211,6 +223,8 @@ export function audioCodecArgs(
       return ['-c:a', 'libvorbis', ...rate];
     case 'wav':
       return ['-c:a', 'pcm_s16le'];
+    case 'flac':
+      return ['-c:a', 'flac'];
   }
 }
 
@@ -372,6 +386,78 @@ export function buildAudioCompressArgs(
   return {
     args,
     format: { extension: options.format, mimeType: audioMimeFor(options.format) },
+  };
+}
+
+export function buildAudioConvertArgs(
+  input: string,
+  output: string,
+  options: AudioConvertOptions
+): { args: string[]; format: MediaFormatInfo } {
+  const isLossless = options.format === 'wav' || options.format === 'flac';
+  const args = [
+    '-i',
+    input,
+    '-vn',
+    ...audioCodecArgs(options.format, isLossless ? undefined : options.bitrate),
+  ];
+  if (options.mono) {
+    args.push('-ac', '1');
+  }
+  if (options.sampleRate !== 'original') {
+    args.push('-ar', options.sampleRate);
+  }
+  args.push(output);
+  return {
+    args,
+    format: { extension: options.format, mimeType: audioMimeFor(options.format) },
+  };
+}
+
+export function buildVideoToFramesArgs(
+  input: string,
+  outputPattern: string,
+  options: VideoToFramesOptions
+): { args: string[]; format: MediaFormatInfo; maxFrames: number } {
+  const format: MediaFormatInfo = {
+    extension: options.format,
+    mimeType: FRAME_IMAGE_MIME[options.format],
+  };
+
+  const qualityArgs: string[] =
+    options.format === 'jpg'
+      ? ['-q:v', '2']
+      : options.format === 'webp'
+      ? ['-quality', '85']
+      : [];
+
+  if (options.mode === 'single') {
+    const ts = formatSeconds(options.timestampSec ?? 0);
+    return {
+      args: ['-ss', ts, '-i', input, '-frames:v', '1', ...qualityArgs, outputPattern],
+      format,
+      maxFrames: 1,
+    };
+  }
+
+  const interval = Math.max(0.1, options.intervalSec ?? 1);
+  const maxFrames = Math.max(
+    1,
+    Math.min(MAX_EXTRACTED_FRAMES, Math.floor(options.maxFrames ?? MAX_EXTRACTED_FRAMES))
+  );
+  return {
+    args: [
+      '-i',
+      input,
+      '-vf',
+      `fps=1/${formatSeconds(interval)}`,
+      '-frames:v',
+      String(maxFrames),
+      ...qualityArgs,
+      outputPattern,
+    ],
+    format,
+    maxFrames,
   };
 }
 

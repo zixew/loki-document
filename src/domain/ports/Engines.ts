@@ -23,7 +23,12 @@ import type {
 } from '../entities/Document';
 import type { DocumentInput } from '../entities/Document';
 import type {
+  ConvertedImageOutput,
+  RasterConvertOptions,
+} from '../entities/ImageTools';
+import type {
   AudioCompressOptions,
+  AudioConvertOptions,
   MediaEngineOutput,
   MediaProbeResult,
   MediaProgress,
@@ -31,6 +36,7 @@ import type {
   VideoCompressOptions,
   VideoConvertOptions,
   VideoToAudioOptions,
+  VideoToFramesOptions,
   VideoToGifOptions,
   VideoTransformOptions,
   VideoTrimOptions,
@@ -91,6 +97,18 @@ export interface IImageCompressor {
     image: ImageInputItem,
     options: ImageCompressionOptions
   ): Promise<CompressedImageOutput>;
+}
+
+export interface IImageConverter {
+  convertRaster(
+    image: ImageInputItem,
+    options: RasterConvertOptions
+  ): Promise<ConvertedImageOutput>;
+  toPngForEmbedding(image: ImageInputItem): Promise<{
+    bytes: Uint8Array;
+    width: number;
+    height: number;
+  }>;
 }
 
 export interface IOcrEngine {
@@ -187,6 +205,18 @@ export interface IMediaEngine {
     onProgress?: MediaProgressCallback,
     signal?: AbortSignal
   ): Promise<MediaEngineOutput>;
+  convertAudio(
+    input: DocumentInput,
+    options: AudioConvertOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  videoToFrames(
+    input: DocumentInput,
+    options: VideoToFramesOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput[]>;
   probe(bytes: Uint8Array, name: string): Promise<MediaProbeResult>;
 }
 

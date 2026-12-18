@@ -1,15 +1,27 @@
-import type { DocumentInput, OutputArtifact } from '@/domain/entities/Document';
-import type { WordExportTarget } from '@/domain/entities/OfficeTools';
+import type {
+  DocumentInput,
+  DpiOption,
+  ImageExportFormat,
+  OutputArtifact,
+} from '@/domain/entities/Document';
+import type { WordExportTarget, WordSourceKind } from '@/domain/entities/OfficeTools';
 import {
   CancelledError,
   ConversionFailedError,
   DomainError,
   InvalidFileError,
 } from '@/domain/errors/DomainError';
-import type { IDocxEngine } from '@/domain/ports/Engines';
+import type { IArchiveEngine, IDocxEngine, IPdfEngine } from '@/domain/ports/Engines';
+import { stripRtfControlWords } from './ConvertDocumentUseCase';
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+const IMAGE_MIME_MAP: Record<ImageExportFormat, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+};
 
 function stripExtension(name: string): string {
   return name.replace(/\.[^/.]+$/, '').trim() || 'Dokumen-LokiDocument';
@@ -183,9 +195,17 @@ function countWords(text: string): number {
 
 export class WordToolsUseCase {
   private readonly docxEngine: IDocxEngine;
+  private readonly pdfEngine?: IPdfEngine;
+  private readonly archiveEngine?: IArchiveEngine;
 
-  constructor(docxEngine: IDocxEngine) {
+  constructor(
+    docxEngine: IDocxEngine,
+    pdfEngine?: IPdfEngine,
+    archiveEngine?: IArchiveEngine
+  ) {
     this.docxEngine = docxEngine;
+    this.pdfEngine = pdfEngine;
+    this.archiveEngine = archiveEngine;
   }
 
   public async mergeDocx(
@@ -357,6 +377,193 @@ export class WordToolsUseCase {
         error instanceof Error
           ? error.message
           : 'Gagal mengonversi Markdown ke berkas Word.';
+      throw new ConversionFailedError(message);
+    }
+  }
+
+  public async textOrHtmlToWord(
+    title: string,
+    content: string,
+    sourceKind: WordSourceKind,
+    signal?: AbortSignal
+  ): Promise<OutputArtifact> {
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
+    if (!content || content.trim().length === 0) {
+      throw new InvalidFileError(
+        'Masukkan konten teks, Markdown, HTML, atau RTF terlebih dahulu sebelum membuat berkas Word.'
+      );
+    }
+
+    if (sourceKind === 'md') {
+      return this.markdownToWord(title, content, signal);
+    }
+
+    const cleanTitle = title.trim() || 'Dokumen-LokiDocument';
+
+    try {
+      let docxBytes: Uint8Array;
+
+      if (sourceKind === 'html') {
+        const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(content);
+        const bodyHtml = bodyMatch ? bodyMatch[1] : content;
+        const cleanedHtml = bodyHtml
+          .replace(/<script[\s\S]*?<\/script>/gi, '')
+          .replace(/<style[\s\S]*?<\/style>/gi, '');
+        const markdown = htmlToMarkdown(cleanedHtml);
+        if (!markdown) {
+          throw new InvalidFileError('Berkas HTML tidak memiliki teks yang dapat dikonversi.');
+        }
+        docxBytes = await this.docxEngine.generateDocxFromMarkdown(cleanTitle, markdown);
+      } else if (sourceKind === 'rtf') {
+        const plainText = stripRtfControlWords(content);
+        if (!plainText) {
+          throw new InvalidFileError('Berkas RTF tidak memiliki konten teks yang dapat dibaca.');
+        }
+        docxBytes = await this.docxEngine.generateDocx(cleanTitle, [plainText]);
+      } else {
+        docxBytes = await this.docxEngine.generateDocx(cleanTitle, [content.trim()]);
+      }
+
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      const safeFileBase =
+        cleanTitle
+          .replace(/\.docx$/i, '')
+          .replace(/[<>:"/\\|?*]/g, '-')
+          .trim() || 'Dokumen-LokiDocument';
+
+      return {
+        fileName: `${safeFileBase}.docx`,
+        mimeType: DOCX_MIME,
+        bytes: docxBytes,
+        sizeBytes: docxBytes.byteLength,
+        pageCount: 1,
+      };
+    } catch (error) {
+      if (error instanceof DomainError) {
+        throw error;
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengonversi konten ke berkas Word (.docx).';
+      throw new ConversionFailedError(message);
+    }
+  }
+
+  public async wordToImages(
+    file: DocumentInput,
+    format: ImageExportFormat,
+    dpi: DpiOption = 150,
+    signal?: AbortSignal
+  ): Promise<{
+    primaryArtifact: OutputArtifact;
+    individualArtifacts: OutputArtifact[];
+  }> {
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
+    if (!this.pdfEngine) {
+      throw new ConversionFailedError('Mesin render halaman PDF tidak tersedia.');
+    }
+    if (!file.bytes || file.bytes.byteLength === 0) {
+      throw new InvalidFileError('Berkas Word kosong dan tidak dapat diproses.');
+    }
+
+    const baseName = stripExtension(file.name);
+
+    try {
+      const rawText = await this.docxEngine.extractTextFromDocx(file.bytes);
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      const paragraphs = rawText
+        .replace(/\r\n/g, '\n')
+        .split(/\n+/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+
+      if (paragraphs.length === 0) {
+        throw new InvalidFileError('Berkas Word tidak memiliki konten teks untuk dirender.');
+      }
+
+      const pdfBytes = await this.pdfEngine.textToPdf(baseName, paragraphs);
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      const totalPages = await this.pdfEngine.getPageCount(pdfBytes);
+      if (totalPages === 0) {
+        throw new ConversionFailedError('Gagal merender halaman dokumen Word.');
+      }
+
+      const individualArtifacts: OutputArtifact[] = [];
+      for (let i = 0; i < totalPages; i += 1) {
+        if (signal?.aborted) {
+          throw new CancelledError();
+        }
+        const imgBytes = await this.pdfEngine.renderPageToImage(
+          pdfBytes,
+          i,
+          format,
+          dpi
+        );
+        const pageTag = String(i + 1).padStart(2, '0');
+        individualArtifacts.push({
+          fileName: `${baseName}-hal-${pageTag}.${format}`,
+          mimeType: IMAGE_MIME_MAP[format],
+          bytes: imgBytes,
+          sizeBytes: imgBytes.byteLength,
+          pageCount: 1,
+        });
+      }
+
+      if (individualArtifacts.length === 1) {
+        return {
+          primaryArtifact: individualArtifacts[0],
+          individualArtifacts,
+        };
+      }
+
+      if (!this.archiveEngine) {
+        throw new ConversionFailedError('Mesin pengemasan ZIP tidak tersedia.');
+      }
+
+      const zipBytes = await this.archiveEngine.createZip(
+        individualArtifacts.map((art) => ({
+          fileName: art.fileName,
+          bytes: art.bytes,
+        }))
+      );
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      const primaryArtifact: OutputArtifact = {
+        fileName: `${baseName}-${format}-${dpi}dpi.zip`,
+        mimeType: 'application/zip',
+        bytes: zipBytes,
+        sizeBytes: zipBytes.byteLength,
+        pageCount: totalPages,
+      };
+
+      return {
+        primaryArtifact,
+        individualArtifacts,
+      };
+    } catch (error) {
+      if (error instanceof DomainError) {
+        throw error;
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Gagal merender berkas Word menjadi gambar.';
       throw new ConversionFailedError(message);
     }
   }

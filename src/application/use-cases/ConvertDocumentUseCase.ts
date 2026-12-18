@@ -3,10 +3,14 @@ import type {
   ConversionResult,
   DocumentInput,
   ImageExportFormat,
+  OcrLanguage,
+  OcrMode,
   OutputArtifact,
   PageLayoutData,
+  PdfTextExportFormat,
   PositionedTextItem,
   ProgressEvent,
+  StructuredBlock,
   StructuredPage,
 } from '@/domain/entities/Document';
 import {
@@ -165,6 +169,219 @@ function plainTextToPageLayout(text: string): PageLayoutData {
   };
 }
 
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderTableToPlainText(
+  block: Extract<StructuredBlock, { kind: 'table' }>
+): string {
+  return block.rows.map((row) => row.cells.map((c) => c.trim()).join('\t')).join('\n');
+}
+
+function renderTableToMarkdown(
+  block: Extract<StructuredBlock, { kind: 'table' }>
+): string {
+  if (block.rows.length === 0) {
+    return '';
+  }
+  const colCount = Math.max(1, ...block.rows.map((r) => r.cells.length));
+  const normalize = (cells: string[]): string => {
+    const padded = Array.from({ length: colCount }, (_, idx) =>
+      (cells[idx] ?? '').trim().replace(/\|/g, '\\|')
+    );
+    return `| ${padded.join(' | ')} |`;
+  };
+
+  const aligns = Array.from({ length: colCount }, (_, idx) => {
+    const align = block.columnAligns[idx] ?? 'left';
+    if (align === 'right') return '---:';
+    if (align === 'center') return ':---:';
+    return '---';
+  });
+
+  const lines: string[] = [normalize(block.rows[0].cells), `| ${aligns.join(' | ')} |`];
+  for (let i = 1; i < block.rows.length; i += 1) {
+    lines.push(normalize(block.rows[i].cells));
+  }
+  return lines.join('\n');
+}
+
+function renderTableToHtml(
+  block: Extract<StructuredBlock, { kind: 'table' }>
+): string {
+  if (block.rows.length === 0) {
+    return '';
+  }
+  const colCount = Math.max(1, ...block.rows.map((r) => r.cells.length));
+  const headerRow = block.rows[0];
+  const bodyRows = block.rows.slice(1);
+
+  const renderCells = (cells: string[], tag: 'th' | 'td'): string =>
+    Array.from({ length: colCount }, (_, idx) => {
+      const align = block.columnAligns[idx] ?? 'left';
+      const style = align !== 'left' ? ` style="text-align:${align}"` : '';
+      return `<${tag}${style}>${escapeHtmlText((cells[idx] ?? '').trim())}</${tag}>`;
+    }).join('');
+
+  const headHtml = `<thead><tr>${renderCells(headerRow.cells, 'th')}</tr></thead>`;
+  const bodyHtml =
+    bodyRows.length > 0
+      ? `<tbody>${bodyRows
+          .map((row) => {
+            const cls = row.isTotal ? ' class="total-row"' : '';
+            return `<tr${cls}>${renderCells(row.cells, 'td')}</tr>`;
+          })
+          .join('')}</tbody>`
+      : '';
+
+  return `<table>${headHtml}${bodyHtml}</table>`;
+}
+
+function renderStructuredPagesToText(pages: StructuredPage[]): string {
+  const pageChunks: string[] = [];
+  for (const page of pages) {
+    const parts: string[] = [];
+    for (const block of page.blocks) {
+      if (block.kind === 'heading' || block.kind === 'paragraph') {
+        if (block.text.trim()) {
+          parts.push(block.text.trim());
+        }
+      } else if (block.kind === 'table') {
+        const rendered = renderTableToPlainText(block);
+        if (rendered) {
+          parts.push(rendered);
+        }
+      }
+    }
+    if (parts.length > 0) {
+      pageChunks.push(parts.join('\n\n'));
+    }
+  }
+  return pageChunks.join('\n\n---\n\n').trim();
+}
+
+function renderStructuredPagesToMarkdown(pages: StructuredPage[]): string {
+  const pageChunks: string[] = [];
+  for (const page of pages) {
+    const parts: string[] = [];
+    for (const block of page.blocks) {
+      if (block.kind === 'heading') {
+        const prefix = '#'.repeat(block.level);
+        if (block.text.trim()) {
+          parts.push(`${prefix} ${block.text.trim()}`);
+        }
+      } else if (block.kind === 'paragraph') {
+        const trimmed = block.text.trim();
+        if (!trimmed) continue;
+        if (block.isBold && block.isItalic) {
+          parts.push(`***${trimmed}***`);
+        } else if (block.isBold) {
+          parts.push(`**${trimmed}**`);
+        } else if (block.isItalic) {
+          parts.push(`*${trimmed}*`);
+        } else {
+          parts.push(trimmed);
+        }
+      } else if (block.kind === 'table') {
+        const mdTable = renderTableToMarkdown(block);
+        if (mdTable) {
+          parts.push(mdTable);
+        }
+      }
+    }
+    if (parts.length > 0) {
+      pageChunks.push(parts.join('\n\n'));
+    }
+  }
+  return pageChunks.join('\n\n---\n\n').trim();
+}
+
+function renderStructuredPagesToHtml(title: string, pages: StructuredPage[]): string {
+  const sections: string[] = [];
+  for (const page of pages) {
+    const parts: string[] = [];
+    for (const block of page.blocks) {
+      if (block.kind === 'heading') {
+        if (block.text.trim()) {
+          parts.push(`<h${block.level}>${escapeHtmlText(block.text.trim())}</h${block.level}>`);
+        }
+      } else if (block.kind === 'paragraph') {
+        const trimmed = block.text.trim();
+        if (!trimmed) continue;
+        let inner = escapeHtmlText(trimmed);
+        if (block.isBold) inner = `<strong>${inner}</strong>`;
+        if (block.isItalic) inner = `<em>${inner}</em>`;
+        const alignAttr =
+          block.align && block.align !== 'left' ? ` style="text-align:${block.align}"` : '';
+        parts.push(`<p${alignAttr}>${inner}</p>`);
+      } else if (block.kind === 'table') {
+        const htmlTable = renderTableToHtml(block);
+        if (htmlTable) {
+          parts.push(htmlTable);
+        }
+      }
+    }
+    if (parts.length > 0) {
+      sections.push(`<section data-page="${page.pageNumber}">\n${parts.join('\n')}\n</section>`);
+    }
+  }
+
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtmlText(title)}</title>
+  <style>
+    body {
+      font-family: Georgia, "Times New Roman", serif;
+      line-height: 1.65;
+      color: #1a1816;
+      background: #faf8f5;
+      max-width: 820px;
+      margin: 40px auto;
+      padding: 0 24px;
+    }
+    h1, h2, h3 {
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #11100e;
+      margin-top: 1.5em;
+    }
+    section + section {
+      margin-top: 2.25em;
+      padding-top: 1.5em;
+      border-top: 1px solid #e2ddd5;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.25em 0;
+    }
+    th, td {
+      border: 1px solid #d0d7de;
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th {
+      background: #f3f5f4;
+    }
+    tr.total-row td {
+      font-weight: 700;
+      background: #ebf4ee;
+    }
+  </style>
+</head>
+<body>
+${sections.join('\n')}
+</body>
+</html>`;
+}
+
 export class ConvertDocumentUseCase {
   private readonly pdfEngine: IPdfEngine;
   private readonly ocrEngine: IOcrEngine;
@@ -203,6 +420,18 @@ export class ConvertDocumentUseCase {
           return await this.convertPdfToDocx(request, onProgress, signal);
         case 'pdf-to-xlsx':
           return await this.convertPdfToXlsx(request, onProgress, signal);
+        case 'pdf-to-txt':
+          return (
+            await this.convertPdfToTextInternal(request, 'txt', onProgress, signal)
+          ).result;
+        case 'pdf-to-md':
+          return (
+            await this.convertPdfToTextInternal(request, 'md', onProgress, signal)
+          ).result;
+        case 'pdf-to-html':
+          return (
+            await this.convertPdfToTextInternal(request, 'html', onProgress, signal)
+          ).result;
         case 'pdf-to-png':
           return await this.convertPdfToImages(request, 'png', onProgress, signal);
         case 'pdf-to-jpg':
@@ -360,6 +589,107 @@ export class ConvertDocumentUseCase {
     }
 
     return { structuredPages, usedOcrPages };
+  }
+
+  public async convertPdfToTextFormat(
+    file: DocumentInput,
+    target: PdfTextExportFormat,
+    ocrMode: OcrMode = 'auto',
+    ocrLanguage: OcrLanguage = 'ind+eng',
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<{ result: ConversionResult; previewText: string }> {
+    assertNotAborted(signal);
+    const request: ConversionRequest = {
+      inputs: [file],
+      format:
+        target === 'txt'
+          ? 'pdf-to-txt'
+          : target === 'md'
+          ? 'pdf-to-md'
+          : 'pdf-to-html',
+      dpi: 150,
+      ocrMode,
+      ocrLanguage,
+    };
+
+    try {
+      return await this.convertPdfToTextInternal(request, target, onProgress, signal);
+    } catch (error) {
+      if (error instanceof DomainError) {
+        throw error;
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Terjadi kesalahan saat mengekstrak teks dari PDF.';
+      throw new ConversionFailedError(message);
+    }
+  }
+
+  private async convertPdfToTextInternal(
+    request: ConversionRequest,
+    target: PdfTextExportFormat,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<{ result: ConversionResult; previewText: string }> {
+    const file = request.inputs[0];
+    if (getExtension(file.name) !== 'pdf' && file.mimeType !== 'application/pdf') {
+      throw new InvalidFileError(
+        `Format PDF ke ${target.toUpperCase()} memerlukan berkas sumber berformat PDF.`
+      );
+    }
+    if (file.bytes.byteLength === 0) {
+      throw new InvalidFileError('Berkas PDF kosong dan tidak dapat dikonversi.');
+    }
+
+    const { structuredPages, usedOcrPages } =
+      await this.extractStructuredPagesFromPdf(file, request, onProgress, signal);
+
+    onProgress?.({
+      stage: 'transforming',
+      percent: 84,
+      message: `Menyusun hasil ekstraksi ke format ${target.toUpperCase()}...`,
+    });
+
+    const baseName = stripExtension(file.name);
+    let outputText = '';
+    let mimeType = 'text/plain;charset=utf-8';
+
+    if (target === 'txt') {
+      outputText = renderStructuredPagesToText(structuredPages);
+      mimeType = 'text/plain;charset=utf-8';
+    } else if (target === 'md') {
+      outputText = renderStructuredPagesToMarkdown(structuredPages);
+      mimeType = 'text/markdown;charset=utf-8';
+    } else {
+      outputText = renderStructuredPagesToHtml(baseName, structuredPages);
+      mimeType = 'text/html;charset=utf-8';
+    }
+
+    const bytes = new TextEncoder().encode(outputText);
+    const artifact: OutputArtifact = {
+      fileName: `${baseName}.${target}`,
+      mimeType,
+      bytes,
+      sizeBytes: bytes.byteLength,
+      pageCount: structuredPages.length,
+    };
+
+    onProgress?.({
+      stage: 'exporting',
+      percent: 100,
+      message: `Berkas ${target.toUpperCase()} siap diunduh.`,
+    });
+
+    return {
+      result: {
+        primaryArtifact: artifact,
+        individualArtifacts: [artifact],
+        usedOcrPages,
+      },
+      previewText: outputText,
+    };
   }
 
   private async convertPdfToDocx(

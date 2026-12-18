@@ -70,6 +70,34 @@ export interface AudioCompressOptions {
   targetAudioBitrateKbps?: number;
 }
 
+export type AudioConvertFormat = 'mp3' | 'wav' | 'm4a' | 'ogg' | 'flac';
+export type AudioConvertBitrate = '64' | '128' | '192' | '256' | '320';
+
+export interface AudioConvertOptions {
+  format: AudioConvertFormat;
+  bitrate: AudioConvertBitrate;
+  sampleRate: 'original' | '22050' | '44100' | '48000';
+  mono: boolean;
+}
+
+export type VideoFrameFormat = 'png' | 'jpg' | 'webp';
+
+export const MAX_EXTRACTED_FRAMES = 20;
+
+export interface VideoToFramesOptions {
+  mode: 'single' | 'interval';
+  format: VideoFrameFormat;
+  timestampSec?: number;
+  intervalSec?: number;
+  maxFrames?: number;
+}
+
+export interface VideoFramesResult {
+  primaryArtifact: OutputArtifact;
+  individualArtifacts: OutputArtifact[];
+  frameCount: number;
+}
+
 /** Options for operations that take no tunables (mute, merge). */
 export type NoMediaOptions = Record<string, never>;
 

@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentInput } from '@/domain/entities/Document';
 import {
+  MAX_EXTRACTED_FRAMES,
   MAX_GIF_DURATION_SEC,
   type AudioCompressFormat,
   type AudioCompressOptions,
+  type AudioConvertBitrate,
+  type AudioConvertFormat,
+  type AudioConvertOptions,
   type AudioExportBitrate,
   type AudioExportFormat,
   type MediaProgress,
@@ -14,10 +18,13 @@ import {
   type VideoContainer,
   type VideoConvertOptions,
   type VideoFps,
+  type VideoFrameFormat,
+  type VideoFramesResult,
   type VideoPreset,
   type VideoResolution,
   type VideoRotation,
   type VideoToAudioOptions,
+  type VideoToFramesOptions,
   type VideoToGifOptions,
   type VideoTransformOptions,
   type VideoTrimOptions,
@@ -28,7 +35,7 @@ import { GeneralLoader } from '../components/GeneralLoader';
 import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
-import { useArtifactUrl } from '../hooks/useObjectUrl';
+import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
 import { usePurgeableSession } from '../hooks/usePurgeableSession';
 import { fmt, useI18n } from '../i18n/I18nContext';
 import type { RoutePath, VideoToolMode } from '../routing/routes';
@@ -46,12 +53,12 @@ interface VideoToolsWorkspaceProps {
 }
 
 const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v']);
-const AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac', 'webm']);
 
 const VIDEO_ACCEPT =
   '.mp4,.mov,.mkv,.webm,.avi,.m4v,video/mp4,video/quicktime,video/x-matroska,video/webm,video/x-msvideo';
 const AUDIO_ACCEPT =
-  '.mp3,.wav,.m4a,.ogg,.aac,.flac,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/flac';
+  '.mp3,.wav,.m4a,.ogg,.aac,.flac,.webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/flac,audio/webm';
 
 const RESOLUTIONS: readonly VideoResolution[] = [
   'original',
@@ -110,6 +117,24 @@ const SAMPLE_RATE_OPTIONS: ReadonlyArray<'original' | '22050' | '44100'> = [
   '22050',
   '44100',
 ];
+const AUDIO_CONVERT_FORMATS: readonly AudioConvertFormat[] = [
+  'mp3',
+  'wav',
+  'm4a',
+  'ogg',
+  'flac',
+];
+const AUDIO_CONVERT_BITRATES: readonly AudioConvertBitrate[] = [
+  '64',
+  '128',
+  '192',
+  '256',
+  '320',
+];
+const AUDIO_CONVERT_SAMPLE_RATES: ReadonlyArray<
+  'original' | '22050' | '44100' | '48000'
+> = ['original', '22050', '44100', '48000'];
+const FRAME_FORMATS: readonly VideoFrameFormat[] = ['png', 'jpg', 'webp'];
 
 const MODE_ICON_MAP: Record<VideoToolMode, ToolIconId> = {
   compress: 'video-compress',
@@ -121,6 +146,8 @@ const MODE_ICON_MAP: Record<VideoToolMode, ToolIconId> = {
   transform: 'video-transform',
   merge: 'video-merge',
   'compress-audio': 'audio-compress',
+  'convert-audio': 'audio-convert',
+  'to-frames': 'video-to-frames',
 };
 
 function isSupportedMediaFile(file: File, isAudioMode: boolean): boolean {
@@ -152,7 +179,7 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
   const tts = t.compress.targetSize;
   const tcc = t.compress.common;
 
-  const isAudioMode = mode === 'compress-audio';
+  const isAudioMode = mode === 'compress-audio' || mode === 'convert-audio';
   const isMergeMode = mode === 'merge';
   const supportsTargetSize = mode === 'compress' || mode === 'compress-audio';
 
@@ -176,11 +203,17 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
         return tv.merge;
       case 'compress-audio':
         return tv.audioCompress;
+      case 'convert-audio':
+        return tv.audioConvert;
+      case 'to-frames':
+        return tv.videoToFrames;
     }
   }, [mode, tv]);
 
   const iconId = MODE_ICON_MAP[mode];
-  const extBadge = isAudioMode ? '.mp3 / .wav / .m4a / .ogg' : '.mp4 / .webm / .mov / .mkv';
+  const extBadge = isAudioMode
+    ? '.mp3 / .wav / .m4a / .ogg / .flac'
+    : '.mp4 / .webm / .mov / .mkv';
   const acceptAttr = isAudioMode ? AUDIO_ACCEPT : VIDEO_ACCEPT;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -251,6 +284,23 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
     'original' | '22050' | '44100'
   >('original');
 
+  // convert-audio state
+  const [convertAudioFormat, setConvertAudioFormat] =
+    useState<AudioConvertFormat>('mp3');
+  const [convertAudioBitrate, setConvertAudioBitrate] =
+    useState<AudioConvertBitrate>('192');
+  const [convertAudioSampleRate, setConvertAudioSampleRate] = useState<
+    'original' | '22050' | '44100' | '48000'
+  >('original');
+  const [convertAudioMono, setConvertAudioMono] = useState<boolean>(false);
+
+  // to-frames state
+  const [frameMode, setFrameMode] = useState<'single' | 'interval'>('single');
+  const [frameFormat, setFrameFormat] = useState<VideoFrameFormat>('png');
+  const [frameTimestamp, setFrameTimestamp] = useState<string>('0');
+  const [frameInterval, setFrameInterval] = useState<string>('2');
+  const [frameMaxFrames, setFrameMaxFrames] = useState<string>('10');
+
   const {
     artifact,
     url: downloadUrl,
@@ -258,10 +308,18 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
     clear: clearArtifact,
   } = useArtifactUrl();
 
+  const {
+    result: framesResult,
+    urls: framesUrls,
+    setBundle: setFramesBundle,
+    clear: clearFramesBundle,
+  } = useArtifactBundleUrls<VideoFramesResult>();
+
   const clearOutputs = useCallback(() => {
     clearArtifact();
+    clearFramesBundle();
     setMediaResult(null);
-  }, [clearArtifact]);
+  }, [clearArtifact, clearFramesBundle]);
 
   const handlePurge = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -585,6 +643,59 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
           );
           break;
         }
+        case 'convert-audio': {
+          const options: AudioConvertOptions = {
+            format: convertAudioFormat,
+            bitrate: convertAudioBitrate,
+            sampleRate: convertAudioSampleRate,
+            mono: convertAudioMono,
+          };
+          result = await container.mediaToolsUseCase.convertAudio(
+            primary,
+            options,
+            onProgress,
+            controller.signal
+          );
+          break;
+        }
+        case 'to-frames': {
+          const parsedTimestamp = Math.max(
+            0,
+            Number.parseFloat(frameTimestamp) || 0
+          );
+          const parsedInterval = Math.max(
+            0.5,
+            Number.parseFloat(frameInterval) || 2
+          );
+          const parsedMaxFrames = Math.max(
+            1,
+            Math.min(
+              MAX_EXTRACTED_FRAMES,
+              Number.parseInt(frameMaxFrames, 10) || 10
+            )
+          );
+          const options: VideoToFramesOptions = {
+            mode: frameMode,
+            format: frameFormat,
+            timestampSec: frameMode === 'single' ? parsedTimestamp : undefined,
+            intervalSec: frameMode === 'interval' ? parsedInterval : undefined,
+            maxFrames: frameMode === 'interval' ? parsedMaxFrames : undefined,
+          };
+          const framesOut = await container.mediaToolsUseCase.videoToFrames(
+            primary,
+            options,
+            onProgress,
+            controller.signal
+          );
+          if (!isMountedRef.current || controller.signal.aborted) {
+            return;
+          }
+          setFramesBundle(framesOut);
+          setInputs([]);
+          setProbedDuration(null);
+          setPhase('complete');
+          return;
+        }
       }
 
       if (!isMountedRef.current || controller.signal.aborted) {
@@ -618,7 +729,10 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
   const progressPercent = Math.min(100, Math.max(0, Math.round(progress.ratio * 100)));
   const isUploadStage = phase === 'empty' || phase === 'loading';
   const isConfigureStage = phase === 'ready' || phase === 'error';
-  const hasResult = phase === 'complete' && Boolean(mediaResult && artifact && downloadUrl);
+  const hasMediaResult =
+    phase === 'complete' && Boolean(mediaResult && artifact && downloadUrl);
+  const hasFramesResult =
+    phase === 'complete' && Boolean(framesResult && framesUrls);
 
   const renderTargetSizeControl = () => (
     <div className="control-group target-size-box">
@@ -730,7 +844,7 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
         </div>
       )}
 
-      {hasResult && mediaResult && artifact && downloadUrl && (
+      {hasMediaResult && mediaResult && artifact && downloadUrl && (
         <div className="workflow-result-stage">
           <div
             className="surface-pane workflow-result-card"
@@ -837,6 +951,107 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
         </div>
       )}
 
+      {hasFramesResult && framesResult && framesUrls && (
+        <div className="workflow-result-stage">
+          <div
+            className="surface-pane workflow-result-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="workflow-result-top">
+              <button
+                type="button"
+                className="workflow-back-circle"
+                aria-label={t.common.backToSettings}
+                title={t.common.backToSettings}
+                onClick={handleReset}
+              >
+                &larr;
+              </button>
+              <span className="workflow-result-badge">{t.common.done}</span>
+            </div>
+
+            <div className="workflow-result-body">
+              <h2 className="workflow-result-title">
+                {framesResult.frameCount > 1
+                  ? fmt(tv.videoToFrames.readyPlural, {
+                      count: framesResult.frameCount,
+                    })
+                  : tv.readyTitle}
+              </h2>
+              <p className="workflow-result-summary">
+                <strong>{framesResult.primaryArtifact.fileName}</strong> (
+                {formatBytes(framesResult.primaryArtifact.sizeBytes)})
+              </p>
+
+              <PrivacyNotice
+                variant="done"
+                onNavigate={handlePrivacyNavigate}
+                className="workflow-privacy-notice"
+              />
+
+              <div className="workflow-result-actions">
+                <a
+                  href={framesUrls.primary}
+                  download={framesResult.primaryArtifact.fileName}
+                  className="btn-primary download-link workflow-download-btn"
+                >
+                  {fmt(t.common.downloadFile, {
+                    name: framesResult.primaryArtifact.fileName,
+                  })}
+                </a>
+              </div>
+
+              {framesResult.individualArtifacts.length > 1 && (
+                <div className="result-list">
+                  {framesResult.individualArtifacts.map((item, idx) => (
+                    <div key={`${item.fileName}-${idx}`} className="result-row">
+                      <div className="result-row-info">
+                        <span className="result-row-name">{item.fileName}</span>
+                        <span className="result-row-meta">
+                          {formatBytes(item.sizeBytes)}
+                        </span>
+                      </div>
+                      <a
+                        href={framesUrls.individuals[idx]}
+                        download={item.fileName}
+                        className="btn-secondary"
+                      >
+                        {t.common.download}
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="workflow-result-secondary">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleReset}
+                >
+                  {tv.processAnotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleDeleteDataNow}
+                >
+                  {t.privacy.deleteDataNow}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={onBackCategory}
+                >
+                  {tv.backToCategoryButton}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isUploadStage && (
         <div className="workflow-upload-stage surface-pane">
           <div className="workflow-upload-head">
@@ -899,7 +1114,11 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
                   {isAudioMode ? tv.dropAudioTitle : tv.dropVideoTitle}
                 </span>
                 <span className="dropzone-hint">
-                  {isAudioMode ? tv.dropAudioHint : tv.dropVideoHint}
+                  {mode === 'convert-audio'
+                    ? tv.audioConvert.dropHint
+                    : isAudioMode
+                      ? tv.dropAudioHint
+                      : tv.dropVideoHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -1581,6 +1800,204 @@ export const VideoToolsWorkspace: React.FC<VideoToolsWorkspaceProps> = ({
                 <hr className="control-divider" />
 
                 {renderTargetSizeControl()}
+              </>
+            )}
+
+            {mode === 'convert-audio' && (
+              <>
+                <div className="control-group">
+                  <span className="control-label">{tv.audioConvert.formatLabel}</span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tv.audioConvert.formatLabel}
+                  >
+                    {AUDIO_CONVERT_FORMATS.map((fmtOpt) => (
+                      <button
+                        key={fmtOpt}
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={convertAudioFormat === fmtOpt}
+                        onClick={() => setConvertAudioFormat(fmtOpt)}
+                      >
+                        {fmtOpt.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="control-help">{tv.audioConvert.hint}</p>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <span className="control-label">{tv.audioConvert.bitrateLabel}</span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tv.audioConvert.bitrateLabel}
+                  >
+                    {AUDIO_CONVERT_BITRATES.map((br) => (
+                      <button
+                        key={br}
+                        type="button"
+                        className="segmented-btn"
+                        disabled={
+                          convertAudioFormat === 'wav' ||
+                          convertAudioFormat === 'flac'
+                        }
+                        aria-pressed={convertAudioBitrate === br}
+                        onClick={() => setConvertAudioBitrate(br)}
+                      >
+                        {br} kbps
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <span className="control-label">
+                    {tv.audioConvert.sampleRateLabel}
+                  </span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tv.audioConvert.sampleRateLabel}
+                  >
+                    {AUDIO_CONVERT_SAMPLE_RATES.map((sr) => (
+                      <button
+                        key={sr}
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={convertAudioSampleRate === sr}
+                        onClick={() => setConvertAudioSampleRate(sr)}
+                      >
+                        {sr === 'original' ? tv.resolutionOriginal : `${sr} Hz`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={convertAudioMono}
+                      onChange={(e) => setConvertAudioMono(e.target.checked)}
+                    />
+                    <span>Mono (1 ch)</span>
+                  </label>
+                </div>
+              </>
+            )}
+
+            {mode === 'to-frames' && (
+              <>
+                <div className="control-group">
+                  <span className="control-label">{tv.videoToFrames.modeLabel}</span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tv.videoToFrames.modeLabel}
+                  >
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={frameMode === 'single'}
+                      onClick={() => setFrameMode('single')}
+                    >
+                      {tv.videoToFrames.modeSingle}
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={frameMode === 'interval'}
+                      onClick={() => setFrameMode('interval')}
+                    >
+                      {tv.videoToFrames.modeInterval}
+                    </button>
+                  </div>
+                </div>
+
+                <hr className="control-divider" />
+
+                {frameMode === 'single' ? (
+                  <div className="control-group">
+                    <label htmlFor="frame-timestamp-sec" className="control-label">
+                      {tv.videoToFrames.timestampLabel}
+                    </label>
+                    <input
+                      id="frame-timestamp-sec"
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      className="text-input"
+                      value={frameTimestamp}
+                      onChange={(e) => setFrameTimestamp(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="video-time-grid">
+                    <div className="control-group">
+                      <label htmlFor="frame-interval-sec" className="control-label">
+                        {tv.videoToFrames.intervalLabel}
+                      </label>
+                      <input
+                        id="frame-interval-sec"
+                        type="number"
+                        min={0.5}
+                        step="0.5"
+                        className="text-input"
+                        value={frameInterval}
+                        onChange={(e) => setFrameInterval(e.target.value)}
+                      />
+                    </div>
+                    <div className="control-group">
+                      <label htmlFor="frame-max-count" className="control-label">
+                        {tv.videoToFrames.maxFramesLabel}
+                      </label>
+                      <input
+                        id="frame-max-count"
+                        type="number"
+                        min={1}
+                        max={MAX_EXTRACTED_FRAMES}
+                        step="1"
+                        className="text-input"
+                        value={frameMaxFrames}
+                        onChange={(e) => setFrameMaxFrames(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <span className="control-label">
+                    {tv.videoToFrames.formatLabel}
+                  </span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tv.videoToFrames.formatLabel}
+                  >
+                    {FRAME_FORMATS.map((fmtOpt) => (
+                      <button
+                        key={fmtOpt}
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={frameFormat === fmtOpt}
+                        onClick={() => setFrameFormat(fmtOpt)}
+                      >
+                        {fmtOpt.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="control-help">{tv.videoToFrames.hint}</p>
+                </div>
               </>
             )}
 

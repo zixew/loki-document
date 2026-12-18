@@ -1,6 +1,12 @@
-import type { DocumentInput, OutputArtifact } from '@/domain/entities/Document';
+import type {
+  DocumentInput,
+  OutputArtifact,
+  StructuredPage,
+  TableRowData,
+} from '@/domain/entities/Document';
 import type {
   CsvDelimiter,
+  ExcelDocumentTarget,
   ExcelExportTarget,
   ExcelMergeMode,
   ExcelSheetData,
@@ -13,7 +19,7 @@ import {
   DomainError,
   InvalidFileError,
 } from '@/domain/errors/DomainError';
-import type { IPdfEngine, IXlsxEngine } from '@/domain/ports/Engines';
+import type { IDocxEngine, IPdfEngine, IXlsxEngine } from '@/domain/ports/Engines';
 import {
   parseCsv,
   parseJsonToTable,
@@ -23,6 +29,9 @@ import {
 
 const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 function stripExtension(name: string): string {
   return name.replace(/\.[^/.]+$/, '').trim() || 'Spreadsheet-LokiDocument';
@@ -68,13 +77,207 @@ function rowsMatchHeader(a: string[], b: string[]): boolean {
   return true;
 }
 
+function serializeTsv(rows: string[][]): string {
+  const lines = rows.map((row) =>
+    row
+      .map((cell) => {
+        const value = cell ?? '';
+        const needsQuote =
+          value.includes('\t') ||
+          value.includes('"') ||
+          value.includes('\n') ||
+          value.includes('\r');
+        if (!needsQuote) {
+          return value;
+        }
+        return `"${value.replace(/"/g, '""')}"`;
+      })
+      .join('\t')
+  );
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+function parseTsv(text: string): string[][] {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  if (!clean.trim()) {
+    return [];
+  }
+  return clean
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => line.split('\t'));
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function isNumericCell(value: string): boolean {
+  const clean = value.replace(/^(rp|usd|\$|€)\s*/i, '').trim();
+  return clean.length > 0 && /^-?[\d.,]+%?$/.test(clean);
+}
+
+function sheetToStructuredPage(sheet: ExcelSheetData, pageNumber: number): StructuredPage {
+  const nonEmptyRows = sheet.rows.filter((r) => r.some((c) => (c ?? '').trim().length > 0));
+  if (nonEmptyRows.length === 0) {
+    return {
+      pageNumber,
+      blocks: [
+        { kind: 'heading', level: 2, text: sheet.name },
+        { kind: 'paragraph', text: '(Lembar kerja kosong)' },
+      ],
+    };
+  }
+
+  const colCount = Math.max(1, ...nonEmptyRows.map((r) => r.length));
+  const equalWidth = Math.floor(100 / colCount);
+  const columnWidthsPct = Array.from({ length: colCount }, (_, idx) =>
+    idx === colCount - 1 ? 100 - equalWidth * (colCount - 1) : equalWidth
+  );
+
+  const columnAligns: Array<'left' | 'center' | 'right'> = [];
+  for (let c = 0; c < colCount; c += 1) {
+    let numericCount = 0;
+    let filledCount = 0;
+    for (let r = 1; r < nonEmptyRows.length; r += 1) {
+      const val = (nonEmptyRows[r][c] ?? '').trim();
+      if (val) {
+        filledCount += 1;
+        if (isNumericCell(val)) {
+          numericCount += 1;
+        }
+      }
+    }
+    columnAligns.push(
+      filledCount > 0 && numericCount >= Math.ceil(filledCount * 0.6) ? 'right' : 'left'
+    );
+  }
+
+  const rows: TableRowData[] = nonEmptyRows.map((cells, rowIdx) => {
+    const padded = Array.from({ length: colCount }, (_, c) => cells[c] ?? '');
+    const first = (padded[0] ?? '').trim().toLowerCase();
+    const isHeader = rowIdx === 0;
+    const isTotal = !isHeader && /^(total|jumlah|grand total|subtotal)\b/i.test(first);
+    return { cells: padded, isHeader, isTotal };
+  });
+
+  return {
+    pageNumber,
+    blocks: [
+      { kind: 'heading', level: 2, text: sheet.name },
+      {
+        kind: 'table',
+        rows,
+        columnWidthsPct,
+        columnAligns,
+      },
+    ],
+  };
+}
+
+function sheetsToStandaloneHtml(title: string, sheets: ExcelSheetData[]): string {
+  const sections = sheets.map((sheet) => {
+    const nonEmptyRows = sheet.rows.filter((r) => r.some((c) => (c ?? '').trim().length > 0));
+    if (nonEmptyRows.length === 0) {
+      return `<section><h2>${escapeHtml(sheet.name)}</h2><p>(Lembar kerja kosong)</p></section>`;
+    }
+
+    const colCount = Math.max(1, ...nonEmptyRows.map((r) => r.length));
+    const headerCells = Array.from({ length: colCount }, (_, c) =>
+      `<th>${escapeHtml(nonEmptyRows[0][c] ?? '')}</th>`
+    ).join('');
+
+    const bodyRows = nonEmptyRows
+      .slice(1)
+      .map((row) => {
+        const first = (row[0] ?? '').trim().toLowerCase();
+        const isTotal = /^(total|jumlah|grand total|subtotal)\b/i.test(first);
+        const cls = isTotal ? ' class="total-row"' : '';
+        const tds = Array.from({ length: colCount }, (_, c) => {
+          const val = row[c] ?? '';
+          const align = isNumericCell(val) ? ' style="text-align:right"' : '';
+          return `<td${align}>${escapeHtml(val)}</td>`;
+        }).join('');
+        return `<tr${cls}>${tds}</tr>`;
+      })
+      .join('\n');
+
+    return `<section>
+  <h2>${escapeHtml(sheet.name)}</h2>
+  <table>
+    <thead><tr>${headerCells}</tr></thead>
+    <tbody>
+${bodyRows}
+    </tbody>
+  </table>
+</section>`;
+  });
+
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      line-height: 1.55;
+      color: #1a1816;
+      background: #faf8f5;
+      max-width: 980px;
+      margin: 36px auto;
+      padding: 0 24px;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 1rem; }
+    h2 { font-size: 1.15rem; margin-top: 2rem; color: #11100e; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.75rem 0 1.75rem;
+      background: #ffffff;
+    }
+    th, td {
+      border: 1px solid #d0d7de;
+      padding: 8px 10px;
+      text-align: left;
+      font-size: 0.92rem;
+    }
+    th {
+      background: #f3f5f4;
+      font-weight: 600;
+    }
+    tr.total-row td {
+      font-weight: 700;
+      background: #ebf4ee;
+    }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(title)}</h1>
+${sections.join('\n')}
+</body>
+</html>`;
+}
+
 export class ExcelToolsUseCase {
   private readonly xlsxEngine: IXlsxEngine;
   private readonly pdfEngine: IPdfEngine;
+  private readonly docxEngine?: IDocxEngine;
 
-  constructor(xlsxEngine: IXlsxEngine, pdfEngine: IPdfEngine) {
+  constructor(
+    xlsxEngine: IXlsxEngine,
+    pdfEngine: IPdfEngine,
+    docxEngine?: IDocxEngine
+  ) {
     this.xlsxEngine = xlsxEngine;
     this.pdfEngine = pdfEngine;
+    this.docxEngine = docxEngine;
   }
 
   public async inspectXlsx(file: DocumentInput): Promise<ExcelWorkbookData> {
@@ -130,6 +333,10 @@ export class ExcelToolsUseCase {
       outputText = serializeCsv(sheet.rows, delimiter);
       mimeType = 'text/csv;charset=utf-8';
       ext = 'csv';
+    } else if (target === 'tsv') {
+      outputText = serializeTsv(sheet.rows);
+      mimeType = 'text/tab-separated-values;charset=utf-8';
+      ext = 'tsv';
     } else {
       outputText = serializeTableToJson(sheet.rows);
       mimeType = 'application/json;charset=utf-8';
@@ -257,6 +464,101 @@ export class ExcelToolsUseCase {
       }
       const message =
         error instanceof Error ? error.message : 'Gagal mengonversi Excel ke PDF.';
+      throw new ConversionFailedError(message);
+    }
+  }
+
+  public async excelToWordOrHtml(
+    file: DocumentInput,
+    target: ExcelDocumentTarget,
+    signal?: AbortSignal
+  ): Promise<{ artifact: OutputArtifact; previewText?: string; sheetCount: number }> {
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
+    if (!file.bytes || file.bytes.byteLength === 0) {
+      throw new InvalidFileError('Berkas spreadsheet/data kosong dan tidak dapat diproses.');
+    }
+
+    const lowerName = file.name.toLowerCase();
+    const lowerMime = (file.mimeType || '').toLowerCase();
+    const baseName = stripExtension(file.name);
+
+    let sheets: ExcelSheetData[];
+    if (lowerName.endsWith('.json') || lowerMime.includes('json')) {
+      const text = new TextDecoder('utf-8').decode(file.bytes);
+      const rows = parseJsonToTable(text);
+      sheets = [{ name: baseName.slice(0, 31) || 'Data', rows }];
+    } else if (lowerName.endsWith('.tsv') || lowerMime.includes('tab-separated')) {
+      const text = new TextDecoder('utf-8').decode(file.bytes);
+      const rows = parseTsv(text);
+      if (rows.length === 0) {
+        throw new InvalidFileError('Berkas TSV tidak memiliki baris data.');
+      }
+      sheets = [{ name: baseName.slice(0, 31) || 'Data', rows }];
+    } else if (lowerName.endsWith('.csv') || lowerMime.includes('csv')) {
+      const text = new TextDecoder('utf-8').decode(file.bytes);
+      const rows = parseCsv(text);
+      if (rows.length === 0) {
+        throw new InvalidFileError('Berkas CSV tidak memiliki baris data.');
+      }
+      sheets = [{ name: baseName.slice(0, 31) || 'Data', rows }];
+    } else {
+      const workbook = await this.inspectXlsx(file);
+      sheets = workbook.sheets;
+    }
+
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
+
+    try {
+      if (target === 'html') {
+        const htmlText = sheetsToStandaloneHtml(baseName, sheets);
+        const bytes = new TextEncoder().encode(htmlText);
+        return {
+          artifact: {
+            fileName: `${baseName}.html`,
+            mimeType: 'text/html;charset=utf-8',
+            bytes,
+            sizeBytes: bytes.byteLength,
+            pageCount: sheets.length,
+          },
+          previewText: htmlText,
+          sheetCount: sheets.length,
+        };
+      }
+
+      if (!this.docxEngine) {
+        throw new ConversionFailedError('Mesin ekspor Word (.docx) tidak tersedia.');
+      }
+
+      const pages: StructuredPage[] = sheets.map((sheet, idx) =>
+        sheetToStructuredPage(sheet, idx + 1)
+      );
+      const docxBytes = await this.docxEngine.generateStructuredDocx(baseName, pages);
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      return {
+        artifact: {
+          fileName: `${baseName}.docx`,
+          mimeType: DOCX_MIME,
+          bytes: docxBytes,
+          sizeBytes: docxBytes.byteLength,
+          pageCount: sheets.length,
+        },
+        sheetCount: sheets.length,
+      };
+    } catch (error) {
+      if (error instanceof DomainError) {
+        throw error;
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : `Gagal mengonversi spreadsheet ke ${target.toUpperCase()}.`;
       throw new ConversionFailedError(message);
     }
   }
