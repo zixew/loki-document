@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type WorkspaceId = 'dashboard' | 'convert' | 'editor' | 'merge';
+export type WorkspaceId = 'dashboard' | 'convert' | 'editor' | 'merge' | 'support';
 
 interface TopBarProps {
   activeWorkspace: WorkspaceId;
@@ -98,6 +98,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectWorkspace('merge')}
           >
             Gabung &amp; Pisah
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-support"
+            aria-controls="panel-support"
+            aria-selected={activeWorkspace === 'support'}
+            className="workspace-tab"
+            onClick={() => onSelectWorkspace('support')}
+          >
+            Bantuan &amp; CS
           </button>
         </nav>
 

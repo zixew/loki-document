@@ -8,6 +8,7 @@ import {
 } from './workspaces/DashboardWorkspace';
 import { MergeSplitWorkspace } from './workspaces/MergeSplitWorkspace';
 import { PdfEditorWorkspace } from './workspaces/PdfEditorWorkspace';
+import { SupportWorkspace } from './workspaces/SupportWorkspace';
 
 function getInitialReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -95,7 +96,20 @@ export const App: React.FC = () => {
             presetNonce={mergePreset.nonce}
           />
         )}
+        {activeWorkspace === 'support' && <SupportWorkspace />}
       </main>
+
+      {activeWorkspace !== 'support' && (
+        <button
+          type="button"
+          className="floating-support-btn"
+          aria-label="Buka halaman Bantuan dan Layanan Pelanggan"
+          onClick={() => setActiveWorkspace('support')}
+        >
+          <span className="floating-support-dot" aria-hidden="true" />
+          <span>Butuh Bantuan?</span>
+        </button>
+      )}
     </div>
   );
 };
