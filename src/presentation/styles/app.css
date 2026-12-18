@@ -4075,3 +4075,70 @@ input[type="checkbox"] {
     min-height: 44px;
   }
 }
+
+/* ─── PWA Install Button, iOS Guide Sheet & Safe-Area Support ────────────── */
+.topbar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.app-footer {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+.pwa-install-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--accent-soft-bg);
+  color: var(--accent-text);
+  border-color: var(--accent-vermilion);
+  font-weight: 600;
+}
+
+.pwa-install-btn:hover {
+  background-color: var(--accent-container);
+}
+
+.pwa-ios-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: var(--scrim-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.pwa-ios-sheet {
+  width: 100%;
+  max-width: 420px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pwa-ios-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.pwa-ios-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--ink-primary);
+  line-height: 1.5;
+}

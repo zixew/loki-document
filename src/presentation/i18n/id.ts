@@ -82,6 +82,13 @@ export const idMessages: Messages = {
     switchLocaleAria: 'Pilih bahasa antarmuka',
     helpFab: 'Butuh Bantuan?',
     helpFabAria: 'Buka Pusat Bantuan dan Layanan Pelanggan',
+    installApp: 'Instal Aplikasi',
+    installAppAria: 'Instal LokiDocument ke layar utama perangkat',
+    iosInstallTitle: 'Instal LokiDocument di iPhone / iPad',
+    iosInstallSubtitle: 'Tambahkan ke Layar Utama Safari agar terbuka penuh seperti aplikasi bawaan:',
+    iosInstallStep1: '1. Ketuk ikon Bagikan (kotak dengan panah ke atas) di bagian bawah Safari.',
+    iosInstallStep2: '2. Gulir ke bawah lalu pilih "Tambah ke Layar Utama" (Add to Home Screen).',
+    iosInstallStep3: '3. Ketuk "Tambah" di sudut kanan atas untuk menyelesaikan instalasi.',
   },
   footer: {
     localNote: 'Semua file diproses langsung di perangkat ini',

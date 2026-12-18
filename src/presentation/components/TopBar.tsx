@@ -1,6 +1,7 @@
 import React from 'react';
 import { useI18n } from '../i18n/I18nContext';
 import type { RoutePath } from '../routing/routes';
+import { PwaInstallButton } from './PwaInstallButton';
 
 interface TopBarProps {
   onNavigate: (path: RoutePath) => void;
@@ -66,6 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </a>
 
         <div className="topbar-controls">
+          <PwaInstallButton />
           <div
             className="locale-switch"
             role="group"

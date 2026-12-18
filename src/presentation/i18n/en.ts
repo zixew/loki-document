@@ -82,6 +82,13 @@ export const enMessages: Messages = {
     switchLocaleAria: 'Select interface language',
     helpFab: 'Need Help?',
     helpFabAria: 'Open Help Center and Support',
+    installApp: 'Install App',
+    installAppAria: 'Install LokiDocument to your device home screen',
+    iosInstallTitle: 'Install LokiDocument on iPhone / iPad',
+    iosInstallSubtitle: 'Add to your Safari Home Screen to launch full-screen like a native app:',
+    iosInstallStep1: '1. Tap the Share icon (square with an upward arrow) at the bottom of Safari.',
+    iosInstallStep2: '2. Scroll down and tap "Add to Home Screen".',
+    iosInstallStep3: '3. Tap "Add" in the top-right corner to finish installing.',
   },
   footer: {
     localNote: 'All files are processed right on this device',

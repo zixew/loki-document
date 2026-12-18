@@ -24,3 +24,11 @@ ReactDOM.createRoot(rootEl).render(
     </I18nProvider>
   </React.StrictMode>
 );
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // Ignore SW registration failure in restricted environments
+    });
+  });
+}

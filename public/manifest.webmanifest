@@ -1,0 +1,59 @@
+{
+  "name": "LokiDocument — Studio Dokumen Lokal",
+  "short_name": "LokiDocument",
+  "description": "Studio dokumen lokal untuk konversi PDF, Word, Excel, gambar, video, OCR, kompresi, dan editor PDF langsung di perangkat Anda.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F7F6F3",
+  "theme_color": "#007D50",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Editor PDF",
+      "short_name": "Edit PDF",
+      "url": "/editor-pdf",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "PDF ke Word",
+      "short_name": "PDF ke Word",
+      "url": "/pdf-to-word",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Kompres PDF",
+      "short_name": "Kompres PDF",
+      "url": "/kompres-pdf",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Gabung PDF",
+      "short_name": "Gabung PDF",
+      "url": "/gabung-pdf",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

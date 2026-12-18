@@ -187,6 +187,13 @@ export interface Messages {
     switchLocaleAria: string;
     helpFab: string;
     helpFabAria: string;
+    installApp: string;
+    installAppAria: string;
+    iosInstallTitle: string;
+    iosInstallSubtitle: string;
+    iosInstallStep1: string;
+    iosInstallStep2: string;
+    iosInstallStep3: string;
   };
   footer: {
     localNote: string;
