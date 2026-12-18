@@ -329,8 +329,17 @@ async function handleGetPlaylist(req, res) {
   if (!playlistId) {
     sendJson(res, 400, {
       error:
-        'ID atau tautan playlist YouTube tidak valid. Gunakan tautan youtube.com/playlist?list=... yang valid.',
+        'Tautan playlist YouTube tidak valid. Gunakan tautan playlist publik (youtube.com/playlist?list=...).',
       code: 'INVALID_PLAYLIST_ID',
+    });
+    return;
+  }
+
+  if (/^RD/i.test(playlistId)) {
+    sendJson(res, 400, {
+      error:
+        'Tautan Mix/Radio otomatis YouTube tidak memiliki daftar publik. Gunakan tab Satu Link untuk lagunya, atau gunakan playlist biasa (list=PL...).',
+      code: 'YOUTUBE_RADIO_MIX_UNSUPPORTED',
     });
     return;
   }
@@ -445,7 +454,7 @@ async function handlePostDownload(req, res) {
   if (!cobaltUrl) {
     sendJson(res, 503, {
       error:
-        'Mesin unduh YouTube (COBALT_API_URL) belum dikonfigurasi di server Vercel. Atur COBALT_API_URL di Environment Variables Vercel untuk mengaktifkan unduhan langsung.',
+        'Layanan unduh langsung YouTube sedang tidak aktif saat ini. Fitur periksa video tetap bisa digunakan, sedangkan unduhan memerlukan server media khusus.',
       code: 'YOUTUBE_ENGINE_NOT_CONFIGURED',
     });
     return;
@@ -488,7 +497,7 @@ async function handlePostDownload(req, res) {
       return;
     }
     sendJson(res, 502, {
-      error: 'Gagal terhubung ke mesin unduh YouTube (COBALT_API_URL).',
+      error: 'Layanan unduh YouTube sedang tidak dapat dijangkau. Coba beberapa saat lagi.',
       code: 'YOUTUBE_ENGINE_UNREACHABLE',
     });
     return;
@@ -506,7 +515,8 @@ async function handlePostDownload(req, res) {
       (data.error && typeof data.error.code === 'string' && data.error.code) ||
       `COBALT_HTTP_${upstream.status}`;
     sendJson(res, 502, {
-      error: `Mesin unduh YouTube menolak permintaan (${engineCode}). Pastikan video tersedia secara publik.`,
+      error:
+        'Video ini tidak dapat diunduh saat ini. Pastikan video bersifat publik dan tidak dibatasi usia atau wilayah.',
       code: engineCode,
     });
     return;
