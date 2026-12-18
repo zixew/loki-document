@@ -203,18 +203,23 @@ export class EditPdfUseCase {
       }
     }
 
-    return groups.map((g, idx) => ({
-      id: `etxt-${sourcePageIndex}-${idx}`,
-      x: Math.max(0, Math.min(0.98, g.x / pageW)),
-      y: Math.max(0, Math.min(0.98, g.y / pageH)),
-      width: Math.max(0.02, Math.min(1 - g.x / pageW, (g.right - g.x) / pageW)),
-      height: Math.max(0.012, Math.min(0.25, (g.bottom - g.y) / pageH)),
-      text: g.texts.join('').trim(),
-      fontSize: Math.max(7, Math.min(48, Math.round(g.fontSize))),
-      fontFamily: g.fontFamily,
-      isBold: g.isBold,
-      isItalic: g.isItalic,
-    }));
+    return groups.map((g, idx) => {
+      // pdf.js transform[5] is the text baseline (bottom of glyphs), so subtract ascender height (~0.92 * fontSize)
+      const topY = Math.max(0, g.y - g.fontSize * 0.92);
+      const boxH = Math.max(g.bottom - g.y, g.fontSize * 1.24);
+      return {
+        id: `etxt-${sourcePageIndex}-${idx}`,
+        x: Math.max(0, Math.min(0.98, g.x / pageW)),
+        y: Math.max(0, Math.min(0.98, topY / pageH)),
+        width: Math.max(0.02, Math.min(1 - g.x / pageW, (g.right - g.x) / pageW)),
+        height: Math.max(0.014, Math.min(0.25, boxH / pageH)),
+        text: g.texts.join('').trim(),
+        fontSize: Math.max(7, Math.min(48, Math.round(g.fontSize))),
+        fontFamily: g.fontFamily,
+        isBold: g.isBold,
+        isItalic: g.isItalic,
+      };
+    });
   }
 
   public async exportEditedPdf(

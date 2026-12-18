@@ -3954,8 +3954,16 @@ input[type="checkbox"] {
 /* Privacy page bullet list visibility */
 .privacy-card ul,
 .privacy-list {
+  display: block;
   list-style: disc;
-  padding-left: 20px;
+  padding-left: 22px;
+}
+
+.privacy-card ul li,
+.privacy-list li {
+  display: list-item;
+  list-style-type: disc;
+  margin-bottom: var(--space-2);
 }
 
 /* Existing PDF element hover delete button in PDF Editor */
