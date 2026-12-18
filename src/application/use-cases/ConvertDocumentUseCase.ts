@@ -267,6 +267,16 @@ function renderTableToHtml(
       return `<${tag}${styleAttr}>${content}</${tag}>`;
     }).join('');
 
+  const isBorderless = Boolean(block.borderless && !block.hasExplicitBorders);
+  const tableClass = isBorderless ? ' class="borderless-table"' : '';
+
+  if (isBorderless) {
+    const allBodyHtml = `<tbody>${block.rows
+      .map((row) => `<tr>${renderCells(row, 'td')}</tr>`)
+      .join('')}</tbody>`;
+    return `<table${tableClass}>${colgroupHtml}${allBodyHtml}</table>`;
+  }
+
   const headHtml = `<thead><tr>${renderCells(headerRow, 'th')}</tr></thead>`;
   const bodyHtml =
     bodyRows.length > 0
@@ -278,7 +288,7 @@ function renderTableToHtml(
           .join('')}</tbody>`
       : '';
 
-  return `<table>${colgroupHtml}${headHtml}${bodyHtml}</table>`;
+  return `<table${tableClass}>${colgroupHtml}${headHtml}${bodyHtml}</table>`;
 }
 
 function renderStructuredPagesToText(pages: StructuredPage[]): string {
@@ -368,6 +378,16 @@ function renderStructuredPagesToHtml(title: string, pages: StructuredPage[]): st
         parts.push(
           `<img src="data:image/png;base64,${base64}" style="max-width:100%;height:auto;" alt="" />`
         );
+      } else if (block.kind === 'image-row') {
+        const imgsHtml = block.images
+          .map((img) => {
+            const base64 = uint8ArrayToBase64(img.imageBytes);
+            return `<img src="data:image/png;base64,${base64}" style="max-height:140px;max-width:100%;height:auto;" alt="" />`;
+          })
+          .join('');
+        parts.push(
+          `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0.75em 0;">${imgsHtml}</div>`
+        );
       }
     }
     if (parts.length > 0) {
@@ -417,6 +437,12 @@ function renderStructuredPagesToHtml(title: string, pages: StructuredPage[]): st
     tr.total-row td {
       font-weight: 700;
       background: #ebf4ee;
+    }
+    table.borderless-table th,
+    table.borderless-table td {
+      border: none;
+      background: transparent;
+      padding: 4px 6px;
     }
   </style>
 </head>

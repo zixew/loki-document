@@ -340,11 +340,16 @@ function buildTableBlock(
     }
   }
 
+  const hasAnyNumericCol = columnAligns.includes('right');
+  const hasStyledHeaderOrTotal = rows.some((r) => r.isHeader || r.isTotal);
+  const borderless = !hasAnyNumericCol && !hasStyledHeaderOrTotal;
+
   return {
     kind: 'table',
     rows,
     columnWidthsPct,
     columnAligns,
+    ...(borderless ? { borderless: true } : {}),
   };
 }
 
@@ -1106,9 +1111,17 @@ export function analyzePageLayout(
     positionedBlocks.push({ y: vt.topY, block: vt.block });
   }
 
-  // 2. Add embedded images that lie outside detected vector tables and do not duplicate text words
+  // 2. Add embedded images outside vector tables, grouping horizontally aligned graphics into image-rows
   const ptScale = pageWidth > 800 ? 595 / pageWidth : 1;
   const unconsumedForImgCheck = cleanItems.filter((_, idx) => !consumedIndices.has(idx));
+  const keptImages: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    pngBytes: Uint8Array;
+    align: 'left' | 'center' | 'right';
+  }> = [];
 
   for (const img of embeddedImages) {
     const cx = img.x + img.width / 2;
@@ -1156,16 +1169,67 @@ export function analyzePageLayout(
       }
     }
 
-    positionedBlocks.push({
+    keptImages.push({
+      x: img.x,
       y: img.y,
-      block: {
-        kind: 'inline-image',
-        imageBytes: img.pngBytes,
-        widthPt: Math.max(16, Math.round(img.width * ptScale)),
-        heightPt: Math.max(12, Math.round(img.height * ptScale)),
-        align,
-      },
+      width: img.width,
+      height: img.height,
+      pngBytes: img.pngBytes,
+      align,
     });
+  }
+
+  keptImages.sort((a, b) => a.y - b.y || a.x - b.x);
+  const imageBands: typeof keptImages[] = [];
+  for (const img of keptImages) {
+    const cy = img.y + img.height / 2;
+    const lastBand = imageBands[imageBands.length - 1];
+    if (lastBand) {
+      const ref = lastBand[0];
+      const refCy = ref.y + ref.height / 2;
+      const bandTol = Math.max(ref.height, img.height) * 0.85;
+      if (Math.abs(cy - refCy) <= bandTol) {
+        lastBand.push(img);
+        continue;
+      }
+    }
+    imageBands.push([img]);
+  }
+
+  for (const band of imageBands) {
+    band.sort((a, b) => a.x - b.x);
+    const minY = Math.min(...band.map((b) => b.y));
+    if (band.length === 1) {
+      const single = band[0];
+      positionedBlocks.push({
+        y: minY,
+        block: {
+          kind: 'inline-image',
+          imageBytes: single.pngBytes,
+          widthPt: Math.max(16, Math.round(single.width * ptScale)),
+          heightPt: Math.max(12, Math.round(single.height * ptScale)),
+          align: single.align,
+        },
+      });
+    } else {
+      positionedBlocks.push({
+        y: minY,
+        block: {
+          kind: 'image-row',
+          images: band.map((entry, idx) => ({
+            imageBytes: entry.pngBytes,
+            widthPt: Math.max(16, Math.round(entry.width * ptScale)),
+            heightPt: Math.max(12, Math.round(entry.height * ptScale)),
+            align:
+              idx === 0
+                ? 'left'
+                : idx === band.length - 1
+                ? 'right'
+                : 'center',
+          })),
+        },
+      });
+    }
   }
 
   // 3. Partition unconsumed text items into vertical bands around vector tables

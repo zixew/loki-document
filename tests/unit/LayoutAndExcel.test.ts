@@ -751,4 +751,47 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
     expect(html).toContain('1. Sync API schema<br/>2. Deploy staging');
     expect(html).toContain('src="data:image/png;base64,');
   });
+
+  it('dynamically marks non-numeric layout grids as borderless and groups horizontally aligned images into image-row', async () => {
+    const layoutPage: PositionedPage = {
+      pageWidth: 595,
+      pageHeight: 842,
+      embeddedImages: [
+        { x: 36, y: 24, width: 110, height: 34, imageBytes: VALID_PNG_BYTES },
+        { x: 460, y: 26, width: 95, height: 32, imageBytes: VALID_PNG_BYTES },
+      ],
+      items: [
+        // Borderless metadata key-value grid (no numeric columns, no header/total)
+        item('Nama', 36, 90, 40, { fontSize: 10 }),
+        item(': Budi Santoso', 130, 90, 90, { fontSize: 10 }),
+        item('Divisi', 36, 108, 40, { fontSize: 10 }),
+        item(': Engineering', 130, 108, 90, { fontSize: 10 }),
+        item('Periode', 36, 126, 40, { fontSize: 10 }),
+        item(': November 2026', 130, 126, 95, { fontSize: 10 }),
+      ],
+    };
+
+    const structured = analyzePageLayout(layoutPage, 1);
+    const imageRows = structured.blocks.filter(
+      (b): b is Extract<StructuredBlock, { kind: 'image-row' }> => b.kind === 'image-row'
+    );
+    expect(imageRows).toHaveLength(1);
+    expect(imageRows[0].images).toHaveLength(2);
+    expect(imageRows[0].images[0].align).toBe('left');
+    expect(imageRows[0].images[1].align).toBe('right');
+
+    const tables = structured.blocks.filter(
+      (b): b is Extract<StructuredBlock, { kind: 'table' }> => b.kind === 'table'
+    );
+    expect(tables).toHaveLength(1);
+    expect(tables[0].borderless).toBe(true);
+
+    const docxBytes = await docxEngine.generateStructuredDocx('Dynamic Layout', [structured]);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const docXml = await zip.file('word/document.xml')?.async('string');
+    expect(docXml).toBeDefined();
+    expect(docXml).toContain('w:val="none"');
+    const drawings = docXml?.match(/<w:drawing>/g) ?? [];
+    expect(drawings.length).toBe(2);
+  });
 });

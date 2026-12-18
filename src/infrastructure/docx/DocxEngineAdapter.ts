@@ -45,6 +45,12 @@ const EXPLICIT_TABLE_BORDER = {
   color: '666666',
 } as const;
 
+const NONE_TABLE_BORDER = {
+  style: BorderStyle.NONE,
+  size: 0,
+  color: 'auto',
+} as const;
+
 function buildTable(
   block: Extract<StructuredBlock, { kind: 'table' }>
 ): Table {
@@ -54,17 +60,22 @@ function buildTable(
     ...block.rows.map((r) => r.cells.length)
   );
   const runSize = Math.round((block.fontSizePt ?? 9.5) * 2);
-  const borderSpec = block.hasExplicitBorders
+  const isBorderless = Boolean(block.borderless && !block.hasExplicitBorders);
+  const borderSpec = isBorderless
+    ? NONE_TABLE_BORDER
+    : block.hasExplicitBorders
     ? EXPLICIT_TABLE_BORDER
     : DEFAULT_TABLE_BORDER;
 
   const isDenseTable = block.rows.length >= 10;
   const paraSpace = isDenseTable ? 4 : 10;
-  const cellMarginV = isDenseTable ? 24 : 40;
-  const cellMarginH = isDenseTable ? 60 : 75;
+  const cellMarginV = isBorderless ? 20 : isDenseTable ? 24 : 40;
+  const cellMarginH = isBorderless ? 40 : isDenseTable ? 60 : 75;
 
   const tableRows = block.rows.map((row) => {
-    const defaultRowShading = row.isHeader
+    const defaultRowShading = isBorderless
+      ? undefined
+      : row.isHeader
       ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F5F4' }
       : row.isTotal
       ? { type: ShadingType.CLEAR, color: 'auto', fill: 'EBF4EE' }
@@ -115,7 +126,7 @@ function buildTable(
     }
 
     return new TableRow({
-      tableHeader: row.isHeader,
+      tableHeader: !isBorderless && row.isHeader,
       children: cells,
     });
   });
@@ -156,6 +167,57 @@ function buildInlineImageParagraph(
         },
       }),
     ],
+  });
+}
+
+function buildImageRowTable(
+  block: Extract<StructuredBlock, { kind: 'image-row' }>
+): Table {
+  const count = Math.max(1, block.images.length);
+  const maxTotalWidthPx = 600;
+  const rawWidths = block.images.map((img) => Math.max(1, img.widthPt * 1.333));
+  const rawTotalWidth = rawWidths.reduce((sum, w) => sum + w, 0);
+  const rowScale = rawTotalWidth > maxTotalWidthPx ? maxTotalWidthPx / rawTotalWidth : 1;
+  const equalWidthPct = Math.floor(100 / count);
+
+  const cells = block.images.map((img, idx) => {
+    const targetW = Math.max(1, Math.round(rawWidths[idx] * rowScale));
+    const targetH = Math.max(1, Math.round(Math.max(1, img.heightPt * 1.333) * rowScale));
+    const widthPct = idx === count - 1 ? 100 - equalWidthPct * (count - 1) : equalWidthPct;
+
+    return new TableCell({
+      width: { size: widthPct, type: WidthType.PERCENTAGE },
+      margins: { top: 20, bottom: 20, left: 40, right: 40 },
+      children: [
+        new Paragraph({
+          alignment: ALIGN_MAP[img.align],
+          spacing: { before: 20, after: 20 },
+          children: [
+            new ImageRun({
+              type: 'png',
+              data: img.imageBytes,
+              transformation: {
+                width: targetW,
+                height: targetH,
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+  });
+
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: NONE_TABLE_BORDER,
+      bottom: NONE_TABLE_BORDER,
+      left: NONE_TABLE_BORDER,
+      right: NONE_TABLE_BORDER,
+      insideHorizontal: NONE_TABLE_BORDER,
+      insideVertical: NONE_TABLE_BORDER,
+    },
+    rows: [new TableRow({ children: cells })],
   });
 }
 
@@ -467,6 +529,7 @@ export class DocxEngineAdapter implements IDocxEngine {
         (block) =>
           block.kind === 'heading' ||
           block.kind === 'inline-image' ||
+          block.kind === 'image-row' ||
           (block.kind === 'table' && block.hasExplicitBorders)
       )
     );
@@ -532,6 +595,8 @@ export class DocxEngineAdapter implements IDocxEngine {
           );
         } else if (block.kind === 'inline-image') {
           children.push(buildInlineImageParagraph(block));
+        } else if (block.kind === 'image-row') {
+          children.push(buildImageRowTable(block));
         } else if (block.kind === 'page-image') {
           children.push(buildPageImageParagraph(block, isFullVisualReplica));
         }

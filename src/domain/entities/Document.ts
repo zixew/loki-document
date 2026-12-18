@@ -96,6 +96,7 @@ export type StructuredBlock =
       columnAligns: ('left' | 'center' | 'right')[];
       fontSizePt?: number;
       hasExplicitBorders?: boolean;
+      borderless?: boolean;
     }
   | {
       kind: 'inline-image';
@@ -103,6 +104,15 @@ export type StructuredBlock =
       widthPt: number;
       heightPt: number;
       align?: 'left' | 'center' | 'right';
+    }
+  | {
+      kind: 'image-row';
+      images: Array<{
+        imageBytes: Uint8Array;
+        widthPt: number;
+        heightPt: number;
+        align: 'left' | 'center' | 'right';
+      }>;
     }
   | {
       kind: 'page-image';
