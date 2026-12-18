@@ -36,7 +36,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
 
   const [mergeQueue, setMergeQueue] = useState<QueuedPdfItem[]>([]);
-  const [mergeOutputName, setMergeOutputName] = useState('FolioPress-Gabungan.pdf');
+  const [mergeOutputName, setMergeOutputName] = useState('LokiDocument-Gabungan.pdf');
   const {
     artifact: mergeArtifact,
     url: mergeDownloadUrl,
@@ -142,7 +142,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     try {
       const artifact = await container.mergePdfUseCase.execute(
         mergeQueue.map((item) => item.doc),
-        mergeOutputName.trim() || 'FolioPress-Gabungan.pdf',
+        mergeOutputName.trim() || 'LokiDocument-Gabungan.pdf',
         controller.signal
       );
       if (controller.signal.aborted) {

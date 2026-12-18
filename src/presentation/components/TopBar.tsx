@@ -25,51 +25,27 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <svg
             className="brand-mark"
-            viewBox="0 0 32 32"
+            viewBox="0 0 36 36"
             fill="none"
             aria-hidden="true"
           >
-            <rect
-              x="4"
-              y="3"
-              width="20"
-              height="26"
-              rx="2"
+            <path
+              d="M7 4h15l7 7v21a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"
               fill="var(--paper-sheet-front)"
               stroke="var(--ink-primary)"
-              strokeWidth="1.5"
+              strokeWidth="2"
             />
-            <polygon points="18,3 24,9 18,9" fill="var(--accent-vermilion)" />
-            <line
-              x1="8"
-              y1="14"
-              x2="19"
-              y2="14"
+            <path d="M22 4l7 7h-7V4Z" fill="var(--accent-vermilion)" />
+            <path
+              d="M12 12v14h11"
               stroke="var(--ink-primary)"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-            <line
-              x1="8"
-              y1="18.5"
-              x2="16"
-              y2="18.5"
-              stroke="var(--ink-secondary)"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-            <line
-              x1="8"
-              y1="23"
-              x2="14"
-              y2="23"
-              stroke="var(--ink-secondary)"
-              strokeWidth="1.5"
-              strokeLinecap="round"
+              strokeWidth="3"
+              strokeLinecap="square"
+              strokeLinejoin="miter"
             />
           </svg>
           <div className="brand-text">
-            <span className="brand-name">FolioPress</span>
+            <span className="brand-name">LokiDocument</span>
             <span className="brand-sub">Editorial Print Studio</span>
           </div>
         </div>
@@ -77,7 +53,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <nav
           className="workspace-tabs"
           role="tablist"
-          aria-label="Ruang kerja FolioPress"
+          aria-label="Ruang kerja LokiDocument"
         >
           <button
             type="button"

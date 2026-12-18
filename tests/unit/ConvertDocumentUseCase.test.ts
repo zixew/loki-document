@@ -391,7 +391,7 @@ describe('ConvertDocumentUseCase', () => {
 
       const docxBytes = await docxEngine.generateDocx('Naskah Editorial', [
         'Paragraf pertama dari dokumen Word asli untuk verifikasi round-trip.',
-        'Paragraf kedua berisi ringkasan teknis FolioPress dalam Bahasa Indonesia.',
+        'Paragraf kedua berisi ringkasan teknis LokiDocument dalam Bahasa Indonesia.',
       ]);
 
       const result = await useCase.execute({
@@ -427,7 +427,7 @@ describe('ConvertDocumentUseCase', () => {
       const longParagraphs = Array.from(
         { length: 60 },
         (_, i) =>
-          `Paragraf ${i + 1}: Pengujian tata letak otomatis dokumen A4 di FolioPress untuk memastikan pemecahan halaman bekerja tanpa memotong teks.`
+          `Paragraf ${i + 1}: Pengujian tata letak otomatis dokumen A4 di LokiDocument untuk memastikan pemecahan halaman bekerja tanpa memotong teks.`
       ).join('\n\n');
       const txtBytes = new TextEncoder().encode(longParagraphs);
 

@@ -6,7 +6,7 @@ export class DocxEngineAdapter implements IDocxEngine {
   public async generateDocx(title: string, pagesText: string[]): Promise<Uint8Array> {
     const children: Paragraph[] = [
       new Paragraph({
-        text: title || 'Dokumen FolioPress',
+        text: title || 'Dokumen LokiDocument',
         heading: HeadingLevel.HEADING_1,
       }),
     ];

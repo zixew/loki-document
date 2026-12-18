@@ -31,7 +31,7 @@ export class MergePdfUseCase {
 
   public async execute(
     files: DocumentInput[],
-    outputName = 'FolioPress-Gabungan.pdf',
+    outputName = 'LokiDocument-Gabungan.pdf',
     signal?: AbortSignal
   ): Promise<OutputArtifact> {
     if (signal?.aborted) {

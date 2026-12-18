@@ -1,6 +1,6 @@
-# FolioPress Design System
+# LokiDocument Design System
 
-Brand: FolioPress (Native macOS Document Studio)
+Brand: LokiDocument (Web Document Studio)
 Aesthetic: Editorial Print Studio (warm paper and ink, vermilion corner-fold accent, print-room precision)
 Antislop Dials: ENERGY 2, RHYTHM 2, MOTION 3
 
@@ -8,7 +8,7 @@ Antislop Dials: ENERGY 2, RHYTHM 2, MOTION 3
 
 - **Palette**: Warm paper surfaces and deep ink typography mirror physical print proofs, reducing eye fatigue during long document sessions while avoiding generic dark-tech SaaS defaults.
 - **Accent**: Vermilion red references traditional editorial proof marks and corner folds, giving primary actions and active states unmistakable hierarchy without neon saturation.
-- **Typography**: Newsreader provides editorial authority for document titles and headings, Plus Jakarta Sans keeps dense studio controls legible at small sizes, and JetBrains Mono aligns page counts, DPI figures, and file metrics cleanly.
+- **Typography**: Fraunces provides editorial authority for document titles and headings, Plus Jakarta Sans keeps dense studio controls legible at small sizes, and JetBrains Mono aligns page counts, DPI figures, and file metrics cleanly.
 - **Layout**: A disciplined macOS workbench grid separates the tactile 3D document stage from precision conversion controls, collapsing cleanly into a single vertical stack on narrow viewports with zero horizontal overflow.
 - **Spacing**: A 4px base grid (4, 8, 12, 16, 24, 32, 48px) maintains rhythmic density across toolbars, inspectors, and page rails while preserving 44px minimum tap targets on touch and narrow screens.
 - **Radius**: Crisp 4px, 8px, and 12px corners echo cut paper stock and print-room frames instead of overly rounded pill containers.
@@ -57,7 +57,7 @@ Antislop Dials: ENERGY 2, RHYTHM 2, MOTION 3
 
 ## Typography Scale
 
-- Display font (`--font-display`): `'Newsreader', Georgia, serif` for workspace titles and document preview headings.
+- Display font (`--font-display`): `'Fraunces', Georgia, serif` for workspace titles and document preview headings.
 - UI font (`--font-sans`): `'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif` for labels, buttons, menus, and body copy.
 - Mono font (`--font-mono`): `'JetBrains Mono', ui-monospace, monospace` for file sizes, DPI settings, page numbers, percentages, and technical metrics.
 

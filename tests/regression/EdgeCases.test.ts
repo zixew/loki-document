@@ -45,14 +45,14 @@ describe('Regression & Edge Cases', () => {
   describe('WinAnsi Unicode / Indonesian & Long Unbroken Word Wrapping', () => {
     it('handles Indonesian prose, smart quotes, dashes, ellipsis, Latin-1 accents, emojis, and CJK without crashing pdf-lib', async () => {
       const paragraphs = [
-        'Berita Acara Studio — “FolioPress” edisi ke-1… dengan tanda kutip ‘tunggal’ dan • poin.',
+        'Berita Acara Studio — “LokiDocument” edisi ke-1… dengan tanda kutip ‘tunggal’ dan • poin.',
         'Karakter Latin-1: café, résumé, naïve, jalapeño, über, Rp 100.000,00.',
         'Emoji dan aksara non-WinAnsi harus disaring aman: 🚀📄✨ 日本語 테스트 العربية',
         'W'.repeat(240), // Long unbroken wide-character string
-        'https://foliopress.local/dokumen/' + 'segment-panjang-tanpa-spasi-'.repeat(12),
+        'https://lokidocument.local/dokumen/' + 'segment-panjang-tanpa-spasi-'.repeat(12),
       ];
 
-      const pdfBytes = await pdfEngine.textToPdf('Uji Unicode — “FolioPress” 🚀', paragraphs);
+      const pdfBytes = await pdfEngine.textToPdf('Uji Unicode — “LokiDocument” 🚀', paragraphs);
       expect(pdfBytes.byteLength).toBeGreaterThan(500);
 
       const parsed = await PDFDocument.load(pdfBytes);
@@ -66,7 +66,7 @@ describe('Regression & Edge Cases', () => {
         '{\\rtf1\\ansi\\deff0',
         '{\\fonttbl{\\f0\\fswiss Helvetica;}{\\f1\\froman Times;}}',
         '{\\colortbl;\\red0\\green0\\blue0;\\red255\\green0\\blue0;}',
-        '{\\*\\generator FolioPress Test Generator 1.0;}',
+        '{\\*\\generator LokiDocument Test Generator 1.0;}',
         '\\pard\\plain Judul Dokumen\\par',
         'Isi dengan kurung \\{kurawal\\}, garis miring \\\\, kutip \\u8217? dan aksen caf\\\'e9.\\line',
         'Baris\\~berikutnya dengan\\tab tabulasi.}',
@@ -74,7 +74,7 @@ describe('Regression & Edge Cases', () => {
 
       const plain = stripRtfControlWords(rtf);
       expect(plain).not.toContain('Helvetica');
-      expect(plain).not.toContain('FolioPress Test Generator');
+      expect(plain).not.toContain('LokiDocument Test Generator');
       expect(plain).toContain('Judul Dokumen');
       expect(plain).toContain('Isi dengan kurung {kurawal}, garis miring \\, kutip \u2019 dan aksen caf\u00e9.');
       expect(plain).toContain('Baris berikutnya dengan  tabulasi.');
@@ -250,7 +250,7 @@ describe('Regression & Edge Cases', () => {
         ...URL,
         createObjectURL: vi.fn(() => {
           urlSeq += 1;
-          const u = `blob:foliopress-${urlSeq}`;
+          const u = `blob:lokidocument-${urlSeq}`;
           createdUrls.push(u);
           return u;
         }),

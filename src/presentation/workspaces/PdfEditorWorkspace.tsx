@@ -245,7 +245,7 @@ export const PdfEditorWorkspace: React.FC = () => {
         tool === 'text'
           ? draftText.trim() || 'Catatan Editorial'
           : tool === 'signature'
-          ? draftSignature.trim() || 'FolioPress'
+          ? draftSignature.trim() || 'LokiDocument'
           : undefined,
       fontSize: tool === 'text' ? draftFontSize : undefined,
       color:
@@ -658,7 +658,7 @@ export const PdfEditorWorkspace: React.FC = () => {
                           <div
                             className={`annotation-signature annotation-color--${ann.color ?? 'navy'}`}
                           >
-                            {ann.text || 'FolioPress'}
+                            {ann.text || 'LokiDocument'}
                           </div>
                         )}
                         <button

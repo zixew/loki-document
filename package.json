@@ -1,5 +1,5 @@
 {
-  "name": "foliopress",
+  "name": "loki-document",
   "version": "1.0.0",
   "description": "Studio dokumen Editorial Print Studio untuk konversi PDF, OCR, penyuntingan halaman, gabung, dan pisah berkas secara lokal.",
   "type": "module",

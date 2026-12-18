@@ -395,7 +395,7 @@ export class PdfEngineAdapter implements IPdfEngine {
     let page = pdfDoc.addPage([pageW, pageH]);
     let cursorY = pageH - marginTop;
 
-    const safeTitle = sanitizeWinAnsi(title || 'Dokumen FolioPress');
+    const safeTitle = sanitizeWinAnsi(title || 'Dokumen LokiDocument');
     const titleSize = Math.max(16, bodyFontSize + 6);
     const titleLines = wrapTextToLines(safeTitle, contentWidth, (str) =>
       boldFont.widthOfTextAtSize(str, titleSize)
@@ -455,7 +455,7 @@ export class PdfEngineAdapter implements IPdfEngine {
     const totalPages = pdfDoc.getPageCount();
     const allPages = pdfDoc.getPages();
     for (let i = 0; i < totalPages; i += 1) {
-      const footerText = `FolioPress  |  Halaman ${i + 1} dari ${totalPages}`;
+      const footerText = `LokiDocument  |  Halaman ${i + 1} dari ${totalPages}`;
       allPages[i].drawText(footerText, {
         x: marginX,
         y: 28,
@@ -537,7 +537,7 @@ export class PdfEngineAdapter implements IPdfEngine {
             });
           }
         } else if (ann.type === 'signature') {
-          const sigText = sanitizeWinAnsi(ann.text || 'FolioPress');
+          const sigText = sanitizeWinAnsi(ann.text || 'LokiDocument');
           const sigSize = 22;
           const drawY = Math.max(24, pdfY - sigSize);
           const sigColor = ANNOTATION_RGB[ann.color ?? 'navy'];
