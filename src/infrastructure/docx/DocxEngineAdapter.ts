@@ -58,6 +58,11 @@ function buildTable(
     ? EXPLICIT_TABLE_BORDER
     : DEFAULT_TABLE_BORDER;
 
+  const isDenseTable = block.rows.length >= 10;
+  const paraSpace = isDenseTable ? 4 : 10;
+  const cellMarginV = isDenseTable ? 24 : 40;
+  const cellMarginH = isDenseTable ? 60 : 75;
+
   const tableRows = block.rows.map((row) => {
     const defaultRowShading = row.isHeader
       ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F5F4' }
@@ -82,7 +87,7 @@ function buildTable(
         (line) =>
           new Paragraph({
             alignment: ALIGN_MAP[colAlign],
-            spacing: { before: 10, after: 10 },
+            spacing: { before: paraSpace, after: paraSpace },
             children: [
               new TextRun({
                 text: line,
@@ -99,10 +104,10 @@ function buildTable(
           width: { size: widthPct, type: WidthType.PERCENTAGE },
           shading,
           margins: {
-            top: 40,
-            bottom: 40,
-            left: 75,
-            right: 75,
+            top: cellMarginV,
+            bottom: cellMarginV,
+            left: cellMarginH,
+            right: cellMarginH,
           },
           children: cellParagraphs,
         })

@@ -526,26 +526,32 @@ function formatCellItems(cellItems: PositionedTextItem[]): string {
   if (cellItems.length === 0) {
     return '';
   }
-  const sorted = [...cellItems].sort((a, b) => a.y - b.y || a.x - b.x);
   const medianFont = computeMedian(
-    sorted.map((it) => it.fontSize || it.height || 10),
+    cellItems.map((it) => it.fontSize || it.height || 10),
     10
   );
-  const yTol = Math.max(3, 0.5 * medianFont);
+  const itemCenterY = (it: PositionedTextItem): number =>
+    it.y + (it.height || it.fontSize || medianFont) / 2;
 
-  const lineGroups: { avgY: number; items: PositionedTextItem[] }[] = [];
+  const sorted = [...cellItems].sort(
+    (a, b) => itemCenterY(a) - itemCenterY(b) || a.x - b.x
+  );
+  const yTol = Math.max(5, 0.72 * medianFont);
+
+  const lineGroups: { avgCy: number; items: PositionedTextItem[] }[] = [];
   for (const it of sorted) {
+    const cy = itemCenterY(it);
     const last = lineGroups[lineGroups.length - 1];
-    if (last && Math.abs(it.y - last.avgY) <= yTol) {
+    if (last && Math.abs(cy - last.avgCy) <= yTol) {
       const n = last.items.length;
       last.items.push(it);
-      last.avgY = (last.avgY * n + it.y) / (n + 1);
+      last.avgCy = (last.avgCy * n + cy) / (n + 1);
     } else {
-      lineGroups.push({ avgY: it.y, items: [it] });
+      lineGroups.push({ avgCy: cy, items: [it] });
     }
   }
 
-  const lines: string[] = [];
+  const rawLines: string[] = [];
   for (const group of lineGroups) {
     const rowItems = [...group.items].sort((a, b) => a.x - b.x);
     let lineText = '';
@@ -577,7 +583,19 @@ function formatCellItems(cellItems: PositionedTextItem[]): string {
     }
     const cleanedLine = lineText.replace(/^\|+\s*|\s*\|+$/g, '').trim();
     if (cleanedLine) {
-      lines.push(cleanedLine);
+      rawLines.push(cleanedLine);
+    }
+  }
+
+  // Merge standalone bullet dashes ("-") onto the following line when OCR splits them vertically
+  const lines: string[] = [];
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const cur = rawLines[i];
+    if (cur === '-' && i + 1 < rawLines.length && rawLines[i + 1] !== '-') {
+      lines.push(`- ${rawLines[i + 1]}`);
+      i += 1;
+    } else {
+      lines.push(cur);
     }
   }
 
@@ -959,7 +977,9 @@ function detectVectorTables(
     );
     const columnWidthsPct = normalizeColumnWidthsPct(rawWidths);
 
-    const medianTableFont = computeMedian(tableFontSizes, 9);
+    const pageW = page.pageWidth || 595;
+    const ptScale = pageW > 800 ? 595 / pageW : 1;
+    const medianTableFont = computeMedian(tableFontSizes, 9) * ptScale;
     const fontSizePt = Math.max(7.5, Math.min(11, Math.round(medianTableFont * 2) / 2));
 
     detectedTables.push({
@@ -1086,7 +1106,10 @@ export function analyzePageLayout(
     positionedBlocks.push({ y: vt.topY, block: vt.block });
   }
 
-  // 2. Add embedded images that lie outside detected vector tables
+  // 2. Add embedded images that lie outside detected vector tables and do not duplicate text words
+  const ptScale = pageWidth > 800 ? 595 / pageWidth : 1;
+  const unconsumedForImgCheck = cleanItems.filter((_, idx) => !consumedIndices.has(idx));
+
   for (const img of embeddedImages) {
     const cx = img.x + img.width / 2;
     const cy = img.y + img.height / 2;
@@ -1098,6 +1121,24 @@ export function analyzePageLayout(
         cy <= vt.bottomY + 2
     );
     if (insideTable) {
+      continue;
+    }
+
+    // Skip cropped graphic boxes that are actually ordinary OCR text words
+    const imgArea = Math.max(1, img.width * img.height);
+    let overlappingTextArea = 0;
+    for (const it of unconsumedForImgCheck) {
+      const itW = Math.max(1, it.width || (it.fontSize || 10) * 0.5 * it.text.length);
+      const itH = Math.max(1, it.height || it.fontSize || 10);
+      const ox1 = Math.max(img.x, it.x);
+      const oy1 = Math.max(img.y, it.y);
+      const ox2 = Math.min(img.x + img.width, it.x + itW);
+      const oy2 = Math.min(img.y + img.height, it.y + itH);
+      if (ox2 > ox1 && oy2 > oy1) {
+        overlappingTextArea += (ox2 - ox1) * (oy2 - oy1);
+      }
+    }
+    if (overlappingTextArea / imgArea >= 0.25) {
       continue;
     }
 
@@ -1120,8 +1161,8 @@ export function analyzePageLayout(
       block: {
         kind: 'inline-image',
         imageBytes: img.pngBytes,
-        widthPt: img.width,
-        heightPt: img.height,
+        widthPt: Math.max(16, Math.round(img.width * ptScale)),
+        heightPt: Math.max(12, Math.round(img.height * ptScale)),
         align,
       },
     });

@@ -622,10 +622,12 @@ function detectNonTableGraphicRegions(
         continue;
       }
 
+      const minColorH = Math.max(16, Math.round(height * 0.024));
+      const minSigH = Math.max(28, Math.round(height * 0.028));
       const isColoredLogoOrGraphic =
-        colorCells >= 2 && boxW >= 16 && boxH >= 16;
+        colorCells >= 2 && boxW >= 16 && boxH >= minColorH;
       const isTallSignature =
-        boxH >= 28 && boxW >= 32 && boxW <= width * 0.65 && totalCells >= 6;
+        boxH >= minSigH && boxW >= 32 && boxW <= width * 0.65 && totalCells >= 6;
 
       if (isColoredLogoOrGraphic || isTallSignature) {
         regions.push({ x: boxX, y: boxY, width: boxW, height: boxH });
