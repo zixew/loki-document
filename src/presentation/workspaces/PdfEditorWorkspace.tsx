@@ -9,9 +9,13 @@ import type {
 import { screenToPageNormalized } from '@/application/services/CoordinateMapper';
 import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
-import { PrintLoader } from '../components/PrintLoader';
+import { GeneralLoader } from '../components/GeneralLoader';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
+
+interface PdfEditorWorkspaceProps {
+  motionPaused?: boolean;
+}
 
 type EditorTool = 'select' | PdfAnnotationType;
 
@@ -29,7 +33,9 @@ const HIGHLIGHT_SWATCHES: Array<{ id: HighlightColor; label: string }> = [
   { id: 'rose', label: 'Mawar' },
 ];
 
-export const PdfEditorWorkspace: React.FC = () => {
+export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
+  motionPaused = false,
+}) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
 
@@ -385,9 +391,11 @@ export const PdfEditorWorkspace: React.FC = () => {
       )}
 
       {isLoadingDoc && (
-        <PrintLoader
+        <GeneralLoader
+          variant="panel"
           title="Merender Halaman PDF"
-          description="Menyiapkan pratinjau halaman dan struktur dokumen untuk penyuntingan..."
+          subtitle="Menyiapkan pratinjau halaman dan struktur dokumen untuk penyuntingan..."
+          motionPaused={motionPaused}
         />
       )}
 
@@ -612,9 +620,18 @@ export const PdfEditorWorkspace: React.FC = () => {
                       alt={`Kanvas ${selectedPage.label}`}
                       className="pdf-page-canvas-img"
                     />
+                  ) : isPreviewLoading ? (
+                    <div className="pdf-blank-placeholder">
+                      <GeneralLoader
+                        variant="inline"
+                        title="Merender Pratinjau"
+                        subtitle="Menyiapkan kanvas halaman..."
+                        motionPaused={motionPaused}
+                      />
+                    </div>
                   ) : (
                     <div className="pdf-blank-placeholder">
-                      {isPreviewLoading ? 'Merender pratinjau...' : selectedPage.label}
+                      {selectedPage.label}
                     </div>
                   )
                 ) : (
@@ -821,6 +838,15 @@ export const PdfEditorWorkspace: React.FC = () => {
             )}
 
             <hr className="control-divider" />
+
+            {isExporting && (
+              <GeneralLoader
+                variant="inline"
+                title="Mengekspor PDF"
+                subtitle="Menyimpan halaman dan seluruh anotasi ke berkas baru..."
+                motionPaused={motionPaused}
+              />
+            )}
 
             <button
               type="button"

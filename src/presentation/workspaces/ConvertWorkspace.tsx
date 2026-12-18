@@ -17,8 +17,9 @@ import type {
 } from '@/domain/entities/Document';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
-import { PrintLoader } from '../components/PrintLoader';
+import { GeneralLoader, type GeneralLoaderStep } from '../components/GeneralLoader';
 import { Stage3D, type StageMode } from '../components/Stage3D';
+import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactBundleUrls } from '../hooks/useObjectUrl';
 import {
   formatBytes,
@@ -31,6 +32,7 @@ interface ConvertWorkspaceProps {
   initialFormat?: ConversionFormat;
   initialOcrMode?: OcrMode;
   presetNonce?: number;
+  onBackHome?: () => void;
 }
 
 const FORMAT_OPTIONS: Array<{
@@ -49,7 +51,7 @@ const FORMAT_OPTIONS: Array<{
 ];
 
 const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string; label: string }> = [
-  { id: 'reading', num: '01', label: 'Membaca' },
+  { id: 'reading', num: '01', label: 'Baca' },
   { id: 'ocr', num: '02', label: 'Pindai OCR' },
   { id: 'transforming', num: '03', label: 'Transformasi' },
   { id: 'exporting', num: '04', label: 'Ekspor' },
@@ -111,6 +113,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   initialFormat = 'pdf-to-docx',
   initialOcrMode = 'auto',
   presetNonce = 0,
+  onBackHome,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -327,6 +330,22 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   const showTextPdfOptions = format === 'text-to-pdf';
 
   const stageOrderIndex = PIPELINE_STEPS.findIndex((s) => s.id === progress.stage);
+  const loaderSteps: GeneralLoaderStep[] = PIPELINE_STEPS.map((step, idx) => ({
+    id: step.id,
+    num: step.num,
+    label: step.label,
+    state:
+      idx < stageOrderIndex
+        ? 'done'
+        : idx === stageOrderIndex
+        ? 'active'
+        : 'pending',
+  }));
+
+  const isUploadStage =
+    phase === 'empty' ||
+    phase === 'loading' ||
+    (phase === 'error' && inputs.length === 0);
 
   return (
     <section
@@ -343,32 +362,148 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
             pengenalan karakter OCR Bahasa Indonesia dan Inggris.
           </p>
         </div>
+        {onBackHome && (
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={onBackHome}
+          >
+            &larr; Semua Alat
+          </button>
+        )}
       </div>
 
-      <div className="convert-grid">
-        <div className="surface-pane stage-pane">
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="file-input-hidden"
+        multiple
+        accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,.rtf"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleLoadFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {phase === 'converting' && (
+        <div className="workflow-focused-stage">
+          <GeneralLoader
+            variant="focused"
+            title={`Memproses ${activeFormatMeta.title}`}
+            subtitle={progress.message}
+            percent={progress.percent}
+            steps={loaderSteps}
+            onCancel={handleCancel}
+            motionPaused={motionPaused}
+          />
+        </div>
+      )}
+
+      {phase === 'complete' && result && downloadUrls && (
+        <div className="workflow-result-stage">
+          <div
+            className="surface-pane workflow-result-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="workflow-result-top">
+              <button
+                type="button"
+                className="workflow-back-circle"
+                aria-label="Kembali ke pengaturan konversi"
+                title="Kembali ke pengaturan"
+                onClick={() => setPhase('ready')}
+              >
+                &larr;
+              </button>
+              <span className="workflow-result-badge">Selesai</span>
+            </div>
+
+            <div className="workflow-result-body">
+              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <p className="workflow-result-summary">
+                <strong>{result.primaryArtifact.fileName}</strong> ({result.primaryArtifact.pageCount}{' '}
+                halaman | {formatBytes(result.primaryArtifact.sizeBytes)})
+                {result.usedOcrPages.length > 0
+                  ? ` | OCR halaman ${result.usedOcrPages.join(', ')}`
+                  : ''}
+              </p>
+
+              <div className="workflow-result-actions">
+                <a
+                  href={downloadUrls.primary}
+                  download={result.primaryArtifact.fileName}
+                  className="btn-primary download-link workflow-download-btn"
+                >
+                  Unduh {result.primaryArtifact.fileName}
+                </a>
+              </div>
+
+              <div className="workflow-result-secondary">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleReset}
+                >
+                  Konversi Berkas Lain
+                </button>
+                {onBackHome && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onBackHome}
+                  >
+                    Kembali ke Beranda
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {result.individualArtifacts.length > 1 && (
+              <div className="result-list">
+                {result.individualArtifacts.map((art, idx) => (
+                  <div key={art.fileName} className="result-row">
+                    <div className="result-row-info">
+                      <span className="result-row-name">{art.fileName}</span>
+                      <span className="result-row-meta">
+                        {formatBytes(art.sizeBytes)}
+                      </span>
+                    </div>
+                    <a
+                      href={downloadUrls.individuals[idx]}
+                      download={art.fileName}
+                      className="btn-secondary download-link"
+                    >
+                      Unduh
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isUploadStage && (
+        <div className="workflow-upload-stage surface-pane">
+          <div className="workflow-upload-head">
+            <div className="workflow-upload-pill">
+              <ToolIcon id={format} className="workflow-upload-icon" />
+              <span>{activeFormatMeta.title}</span>
+              <span className="workflow-upload-ext">{activeFormatMeta.ext}</span>
+            </div>
+          </div>
+
           <Stage3D
             mode={stageMode}
             formatTag={activeFormatMeta.tag}
-            title={
-              inputs.length === 0
-                ? 'Belum ada berkas dimuat'
-                : inputs.length === 1
-                ? inputs[0].name
-                : `${inputs.length} berkas siap diproses`
-            }
-            metaLeft={inputs.length === 0 ? 'Siap' : formatBytes(totalInputBytes)}
+            title="Belum ada berkas dimuat"
+            metaLeft="Siap"
             metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
-            captionLeft={
-              phase === 'converting'
-                ? progress.message
-                : 'Tarik berkas ke panggung atau pilih dari perangkat'
-            }
-            captionRight={
-              phase === 'converting'
-                ? `${progress.percent}%`
-                : activeFormatMeta.ext.toUpperCase()
-            }
+            captionLeft="Tarik berkas ke panggung atau pilih dari perangkat"
+            captionRight={activeFormatMeta.ext.toUpperCase()}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -385,22 +520,100 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
             }}
           />
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="file-input-hidden"
-            multiple
-            accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,.rtf"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                void handleLoadFiles(e.target.files);
-              }
-              e.target.value = '';
-            }}
-          />
+          {phase === 'loading' ? (
+            <GeneralLoader
+              variant="panel"
+              title="Memuat Berkas Dokumen"
+              subtitle="Membaca data biner dan menyiapkan ruang kerja konversi lokal..."
+              motionPaused={motionPaused}
+            />
+          ) : (
+            <div
+              className={`dropzone workflow-upload-dropzone${isDragOver ? ' is-dragover' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer.files.length > 0) {
+                  void handleLoadFiles(e.dataTransfer.files);
+                }
+              }}
+            >
+              <div className="dropzone-info">
+                <span className="dropzone-title">Pilih Dokumen Sumber</span>
+                <span className="dropzone-hint">
+                  Mendukung PDF, DOCX, PNG, JPG, WebP, TXT, MD, dan RTF. Diproses 100% lokal.
+                </span>
+              </div>
+              <div className="dropzone-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Pilih Berkas
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => void handleCreateSamplePdf()}
+                >
+                  Buat PDF Contoh Nyata
+                </button>
+              </div>
+            </div>
+          )}
 
-          <div
-            className={`dropzone${isDragOver ? ' is-dragover' : ''}`}
+          {phase === 'error' && errorMessage && (
+            <div
+              className="state-panel state-panel--error"
+              role="alert"
+              aria-live="assertive"
+            >
+              <div className="state-heading-row">
+                <h3 className="state-title">Berkas Tidak Dapat Dimuat</h3>
+              </div>
+              <p className="control-help">{errorMessage}</p>
+            </div>
+          )}
+
+          <div className="workflow-format-strip" role="group" aria-label="Pilih format tujuan">
+            {FORMAT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className="chip-btn"
+                aria-pressed={format === opt.id}
+                onClick={() => setFormat(opt.id)}
+              >
+                {opt.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!isUploadStage && phase !== 'converting' && phase !== 'complete' && (
+      <div className="convert-grid">
+        <div className="surface-pane stage-pane">
+          <Stage3D
+            mode={stageMode}
+            formatTag={activeFormatMeta.tag}
+            title={
+              inputs.length === 1
+                ? inputs[0].name
+                : `${inputs.length} berkas siap diproses`
+            }
+            metaLeft={formatBytes(totalInputBytes)}
+            metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
+            captionLeft="Tarik berkas lain untuk mengganti masukan"
+            captionRight={activeFormatMeta.ext.toUpperCase()}
+            motionPaused={motionPaused}
+            isDragOver={isDragOver}
             onDragOver={(e) => {
               e.preventDefault();
               setIsDragOver(true);
@@ -413,15 +626,17 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 void handleLoadFiles(e.dataTransfer.files);
               }
             }}
-          >
-            <div className="dropzone-info">
-              <span className="dropzone-title">
-                {inputs.length === 0
-                  ? 'Muat Dokumen Sumber'
-                  : 'Ganti atau Tambah Dokumen'}
+          />
+
+          <div className="active-file-bar">
+            <div className="active-file-meta">
+              <span className="active-file-name">
+                {inputs.length === 1
+                  ? inputs[0].name
+                  : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
               </span>
-              <span className="dropzone-hint">
-                Mendukung PDF, DOCX, PNG, JPG, WebP, TXT, MD, dan RTF.
+              <span className="active-file-specs">
+                {inputs.length} berkas | {formatBytes(totalInputBytes)}
               </span>
             </div>
             <div className="dropzone-actions">
@@ -429,161 +644,18 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 type="button"
                 className="btn-secondary"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={phase === 'converting' || phase === 'loading'}
               >
-                Pilih Berkas
+                Ganti Berkas
               </button>
-              <button
-                type="button"
-                className="chip-btn"
-                onClick={() => void handleCreateSamplePdf()}
-                disabled={phase === 'converting' || phase === 'loading'}
-              >
-                Buat PDF Contoh Nyata
-              </button>
-            </div>
-          </div>
-
-          {inputs.length > 0 && (
-            <div className="active-file-bar">
-              <div className="active-file-meta">
-                <span className="active-file-name">
-                  {inputs.length === 1
-                    ? inputs[0].name
-                    : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
-                </span>
-                <span className="active-file-specs">
-                  {inputs.length} berkas | {formatBytes(totalInputBytes)}
-                </span>
-              </div>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={handleReset}
-                disabled={phase === 'converting'}
               >
                 Bersihkan
               </button>
             </div>
-          )}
-
-          {phase === 'loading' && (
-            <PrintLoader
-              title="Memuat Berkas Dokumen"
-              description="Membaca data biner dan menyiapkan ruang kerja konversi lokal..."
-            />
-          )}
-
-          {phase === 'converting' && (
-            <div className="state-panel" role="status" aria-live="polite">
-              <div className="state-heading-row">
-                <h3 className="state-title">Memproses Konversi</h3>
-                <span className="state-metric">{progress.percent}%</span>
-              </div>
-
-              <div className="progress-track" aria-hidden="true">
-                <div
-                  className="progress-fill"
-                  style={{ transform: `scaleX(${progress.percent / 100})` }}
-                />
-              </div>
-
-              <p className="control-help">{progress.message}</p>
-
-              <ol className="step-list">
-                {PIPELINE_STEPS.map((step, idx) => {
-                  const state =
-                    idx < stageOrderIndex
-                      ? 'done'
-                      : idx === stageOrderIndex
-                      ? 'active'
-                      : 'pending';
-                  return (
-                    <li
-                      key={step.id}
-                      className="step-item"
-                      data-step-state={state}
-                    >
-                      <span className="step-num">{step.num}</span>
-                      <span className="step-name">{step.label}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-
-              <div className="state-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={handleCancel}
-                >
-                  Batalkan
-                </button>
-              </div>
-            </div>
-          )}
-
-          {phase === 'complete' && result && downloadUrls && (
-            <div
-              className="state-panel state-panel--complete"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="state-heading-row">
-                <h3 className="state-title">Konversi Selesai</h3>
-                <span className="state-metric">
-                  {formatBytes(result.primaryArtifact.sizeBytes)}
-                </span>
-              </div>
-
-              <p className="control-help">
-                Berkas <strong>{result.primaryArtifact.fileName}</strong> (
-                {result.primaryArtifact.pageCount} halaman) siap diunduh.
-                {result.usedOcrPages.length > 0
-                  ? ` OCR dijalankan pada halaman: ${result.usedOcrPages.join(', ')}.`
-                  : ''}
-              </p>
-
-              <div className="state-actions">
-                <a
-                  href={downloadUrls.primary}
-                  download={result.primaryArtifact.fileName}
-                  className="btn-primary download-link"
-                >
-                  Unduh {result.primaryArtifact.fileName}
-                </a>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setPhase('ready')}
-                >
-                  Konversi Ulang
-                </button>
-              </div>
-
-              {result.individualArtifacts.length > 1 && (
-                <div className="result-list">
-                  {result.individualArtifacts.map((art, idx) => (
-                    <div key={art.fileName} className="result-row">
-                      <div className="result-row-info">
-                        <span className="result-row-name">{art.fileName}</span>
-                        <span className="result-row-meta">
-                          {formatBytes(art.sizeBytes)}
-                        </span>
-                      </div>
-                      <a
-                        href={downloadUrls.individuals[idx]}
-                        download={art.fileName}
-                        className="btn-secondary download-link"
-                      >
-                        Unduh
-                      </a>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          </div>
 
           {phase === 'error' && (
             <div
@@ -599,9 +671,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() =>
-                    setPhase(inputs.length > 0 ? 'ready' : 'empty')
-                  }
+                  onClick={() => setPhase('ready')}
                 >
                   Coba Lagi
                 </button>
@@ -620,7 +690,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   type="button"
                   className="format-option"
                   aria-pressed={format === opt.id}
-                  disabled={phase === 'converting'}
                   onClick={() => {
                     setFormat(opt.id);
                     if (phase === 'error') {
@@ -646,8 +715,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={docxLayoutMode === 'structured'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setDocxLayoutMode('structured')}
+                      onClick={() => setDocxLayoutMode('structured')}
                   >
                     Tata Letak &amp; Tabel
                   </button>
@@ -655,8 +723,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={docxLayoutMode === 'exact-visual'}
-                    disabled={phase === 'converting'}
-                    onClick={() => {
+                      onClick={() => {
                       setDocxLayoutMode('exact-visual');
                       if (dpi === 72) {
                         setDpi(150);
@@ -686,8 +753,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       type="button"
                       className="segmented-btn"
                       aria-pressed={dpi === 72}
-                      disabled={phase === 'converting'}
-                      onClick={() => setDpi(72)}
+                          onClick={() => setDpi(72)}
                     >
                       72 DPI Web
                     </button>
@@ -696,8 +762,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={dpi === 150}
-                    disabled={phase === 'converting'}
-                    onClick={() => setDpi(150)}
+                      onClick={() => setDpi(150)}
                   >
                     150 DPI Layar
                   </button>
@@ -705,8 +770,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={dpi === 300}
-                    disabled={phase === 'converting'}
-                    onClick={() => setDpi(300)}
+                      onClick={() => setDpi(300)}
                   >
                     300 DPI Cetak
                   </button>
@@ -729,8 +793,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imageQuality === 0.6}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImageQuality(0.6)}
+                      onClick={() => setImageQuality(0.6)}
                   >
                     Standar 60%
                   </button>
@@ -738,8 +801,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imageQuality === 0.82}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImageQuality(0.82)}
+                      onClick={() => setImageQuality(0.82)}
                   >
                     Tinggi 82%
                   </button>
@@ -747,8 +809,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imageQuality === 0.95}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImageQuality(0.95)}
+                      onClick={() => setImageQuality(0.95)}
                   >
                     Maksimal 95%
                   </button>
@@ -767,8 +828,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgPageSize === 'a4'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgPageSize('a4')}
+                      onClick={() => setImgPageSize('a4')}
                   >
                     A4
                   </button>
@@ -776,8 +836,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgPageSize === 'letter'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgPageSize('letter')}
+                      onClick={() => setImgPageSize('letter')}
                   >
                     US Letter
                   </button>
@@ -785,8 +844,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgPageSize === 'fit'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgPageSize('fit')}
+                      onClick={() => setImgPageSize('fit')}
                   >
                     Sesuai Gambar
                   </button>
@@ -801,8 +859,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       type="button"
                       className="segmented-btn"
                       aria-pressed={imgOrientation === 'portrait'}
-                      disabled={phase === 'converting'}
-                      onClick={() => setImgOrientation('portrait')}
+                          onClick={() => setImgOrientation('portrait')}
                     >
                       Potret
                     </button>
@@ -810,8 +867,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       type="button"
                       className="segmented-btn"
                       aria-pressed={imgOrientation === 'landscape'}
-                      disabled={phase === 'converting'}
-                      onClick={() => setImgOrientation('landscape')}
+                          onClick={() => setImgOrientation('landscape')}
                     >
                       Lanskap
                     </button>
@@ -826,8 +882,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgMargin === 'none'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgMargin('none')}
+                      onClick={() => setImgMargin('none')}
                   >
                     Tanpa
                   </button>
@@ -835,8 +890,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgMargin === 'small'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgMargin('small')}
+                      onClick={() => setImgMargin('small')}
                   >
                     Kecil
                   </button>
@@ -844,8 +898,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={imgMargin === 'large'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setImgMargin('large')}
+                      onClick={() => setImgMargin('large')}
                   >
                     Besar
                   </button>
@@ -864,8 +917,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={textPageSize === 'a4'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setTextPageSize('a4')}
+                      onClick={() => setTextPageSize('a4')}
                   >
                     A4
                   </button>
@@ -873,8 +925,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={textPageSize === 'letter'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setTextPageSize('letter')}
+                      onClick={() => setTextPageSize('letter')}
                   >
                     US Letter
                   </button>
@@ -888,8 +939,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={textMargin === 'none'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setTextMargin('none')}
+                      onClick={() => setTextMargin('none')}
                   >
                     Tanpa
                   </button>
@@ -897,8 +947,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={textMargin === 'small'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setTextMargin('small')}
+                      onClick={() => setTextMargin('small')}
                   >
                     Kecil
                   </button>
@@ -906,8 +955,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={textMargin === 'large'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setTextMargin('large')}
+                      onClick={() => setTextMargin('large')}
                   >
                     Besar
                   </button>
@@ -923,8 +971,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       type="button"
                       className="segmented-btn"
                       aria-pressed={textFontSize === sz}
-                      disabled={phase === 'converting'}
-                      onClick={() => setTextFontSize(sz)}
+                          onClick={() => setTextFontSize(sz)}
                     >
                       {sz} pt
                     </button>
@@ -950,8 +997,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={ocrMode === 'off'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setOcrMode('off')}
+                      onClick={() => setOcrMode('off')}
                   >
                     Mati
                   </button>
@@ -959,8 +1005,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={ocrMode === 'auto'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setOcrMode('auto')}
+                      onClick={() => setOcrMode('auto')}
                   >
                     Otomatis
                   </button>
@@ -968,8 +1013,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     type="button"
                     className="segmented-btn"
                     aria-pressed={ocrMode === 'force'}
-                    disabled={phase === 'converting'}
-                    onClick={() => setOcrMode('force')}
+                      onClick={() => setOcrMode('force')}
                   >
                     Paksa OCR
                   </button>
@@ -983,8 +1027,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         type="button"
                         className="segmented-btn"
                         aria-pressed={ocrLanguage === 'ind+eng'}
-                        disabled={phase === 'converting'}
-                        onClick={() => setOcrLanguage('ind+eng')}
+                              onClick={() => setOcrLanguage('ind+eng')}
                       >
                         ID + EN
                       </button>
@@ -992,8 +1035,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         type="button"
                         className="segmented-btn"
                         aria-pressed={ocrLanguage === 'ind'}
-                        disabled={phase === 'converting'}
-                        onClick={() => setOcrLanguage('ind')}
+                              onClick={() => setOcrLanguage('ind')}
                       >
                         ID
                       </button>
@@ -1001,8 +1043,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         type="button"
                         className="segmented-btn"
                         aria-pressed={ocrLanguage === 'eng'}
-                        disabled={phase === 'converting'}
-                        onClick={() => setOcrLanguage('eng')}
+                              onClick={() => setOcrLanguage('eng')}
                       >
                         EN
                       </button>
@@ -1020,18 +1061,19 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
 
           <hr className="control-divider" />
 
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={
-              inputs.length === 0 || phase === 'converting' || phase === 'loading'
-            }
-            onClick={() => void handleStartConversion()}
-          >
-            {phase === 'converting' ? 'Sedang Mengonversi...' : 'Mulai Konversi'}
-          </button>
+          <div className="controls-cta-pin">
+            <button
+              type="button"
+              className="btn-primary controls-cta-full"
+              disabled={inputs.length === 0}
+              onClick={() => void handleStartConversion()}
+            >
+              Mulai Konversi
+            </button>
+          </div>
         </aside>
       </div>
+      )}
     </section>
   );
 };

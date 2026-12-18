@@ -6,10 +6,16 @@ import type {
 import { DomainError } from '@/domain/errors/DomainError';
 import type { ISupportGateway } from '@/domain/ports/SupportPort';
 
+const DEFAULT_SUPPORT_ENDPOINT =
+  (typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    import.meta.env.VITE_SUPPORT_API_URL) ||
+  'https://zixewlabs.vercel.app/api/support';
+
 export class HttpSupportGateway implements ISupportGateway {
   private readonly endpoint: string;
 
-  constructor(endpoint = '/api/support') {
+  constructor(endpoint = DEFAULT_SUPPORT_ENDPOINT) {
     this.endpoint = endpoint;
   }
 
@@ -68,7 +74,13 @@ export class HttpSupportGateway implements ISupportGateway {
         );
       };
 
-      xhr.send(JSON.stringify(request));
+      const payload = {
+        ...request,
+        appId: request.appId ?? 'lokidocument',
+        appName: request.appName ?? 'LokiDocument',
+      };
+
+      xhr.send(JSON.stringify(payload));
     });
   }
 

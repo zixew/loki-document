@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentInput, SplitResult } from '@/domain/entities/Document';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
-import { PrintLoader } from '../components/PrintLoader';
+import { GeneralLoader } from '../components/GeneralLoader';
 import { Stage3D } from '../components/Stage3D';
+import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
@@ -11,6 +12,7 @@ interface MergeSplitWorkspaceProps {
   motionPaused: boolean;
   initialMode?: 'merge' | 'split';
   presetNonce?: number;
+  onBackHome?: () => void;
 }
 
 interface QueuedPdfItem {
@@ -22,18 +24,21 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   motionPaused,
   initialMode = 'merge',
   presetNonce = 0,
+  onBackHome,
 }) => {
   const mergeInputRef = useRef<HTMLInputElement>(null);
   const splitInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [mode, setMode] = useState<'merge' | 'split'>(initialMode);
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode, presetNonce]);
-  const [isBusy, setIsBusy] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
 
   const [mergeQueue, setMergeQueue] = useState<QueuedPdfItem[]>([]);
   const [mergeOutputName, setMergeOutputName] = useState('LokiDocument-Gabungan.pdf');
@@ -59,12 +64,16 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     };
   }, []);
 
+  const handleCancelProcessing = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const handleAddMergeFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files);
     if (arr.length === 0) {
       return;
     }
-    setIsBusy(true);
+    setIsLoadingFiles(true);
     setErrorMessage('');
     clearMergeOutput();
 
@@ -83,12 +92,12 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           : 'Gagal membaca salah satu berkas PDF.'
       );
     } finally {
-      setIsBusy(false);
+      setIsLoadingFiles(false);
     }
   };
 
   const handleAddSamplePair = async () => {
-    setIsBusy(true);
+    setIsLoadingFiles(true);
     setErrorMessage('');
     clearMergeOutput();
 
@@ -107,7 +116,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         err instanceof Error ? err.message : 'Gagal membuat contoh PDF.'
       );
     } finally {
-      setIsBusy(false);
+      setIsLoadingFiles(false);
     }
   };
 
@@ -135,7 +144,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setIsBusy(true);
+    setIsProcessing(true);
     setErrorMessage('');
     clearMergeOutput();
 
@@ -161,13 +170,13 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
-        setIsBusy(false);
+        setIsProcessing(false);
       }
     }
   };
 
   const handleLoadSplitFile = async (file: File) => {
-    setIsBusy(true);
+    setIsLoadingFiles(true);
     setErrorMessage('');
     clearSplitOutput();
 
@@ -175,7 +184,9 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       const doc = await readFileToDocumentInput(file);
       const pageCount = await container.mergePdfUseCase.inspectPageCount(doc.bytes);
       setSplitSource({ doc, pageCount });
-      setSplitRangeInput(pageCount > 1 ? `1-${Math.max(1, pageCount - 1)}, ${pageCount}` : '1');
+      setSplitRangeInput(
+        pageCount > 1 ? `1-${Math.max(1, pageCount - 1)}, ${pageCount}` : '1'
+      );
     } catch (err) {
       setErrorMessage(
         err instanceof DomainError
@@ -183,12 +194,12 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           : 'Gagal memuat berkas PDF untuk dipisahkan.'
       );
     } finally {
-      setIsBusy(false);
+      setIsLoadingFiles(false);
     }
   };
 
   const handleLoadSplitSample = async () => {
-    setIsBusy(true);
+    setIsLoadingFiles(true);
     setErrorMessage('');
     clearSplitOutput();
 
@@ -202,7 +213,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         err instanceof Error ? err.message : 'Gagal membuat berkas contoh PDF.'
       );
     } finally {
-      setIsBusy(false);
+      setIsLoadingFiles(false);
     }
   };
 
@@ -214,7 +225,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setIsBusy(true);
+    setIsProcessing(true);
     setErrorMessage('');
     clearSplitOutput();
 
@@ -240,8 +251,19 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
-        setIsBusy(false);
+        setIsProcessing(false);
       }
+    }
+  };
+
+  const handleResetActive = () => {
+    setErrorMessage('');
+    if (mode === 'merge') {
+      clearMergeOutput();
+      setMergeQueue([]);
+    } else {
+      clearSplitOutput();
+      setSplitSource(null);
     }
   };
 
@@ -249,6 +271,16 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     () => mergeQueue.reduce((acc, item) => acc + item.pageCount, 0),
     [mergeQueue]
   );
+
+  const hasResult =
+    (mode === 'merge' && Boolean(mergeArtifact && mergeDownloadUrl)) ||
+    (mode === 'split' && Boolean(splitResult && splitUrls));
+
+  const isUploadStage =
+    !isProcessing &&
+    !hasResult &&
+    ((mode === 'merge' && mergeQueue.length === 0) ||
+      (mode === 'split' && !splitSource));
 
   return (
     <section
@@ -266,67 +298,344 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           </p>
         </div>
 
-        <div className="segmented" role="group" aria-label="Mode Gabung atau Pisah">
-          <button
-            type="button"
-            className="segmented-btn"
-            aria-pressed={mode === 'merge'}
-            onClick={() => {
-              setMode('merge');
-              setErrorMessage('');
-            }}
-          >
-            Gabung PDF
-          </button>
-          <button
-            type="button"
-            className="segmented-btn"
-            aria-pressed={mode === 'split'}
-            onClick={() => {
-              setMode('split');
-              setErrorMessage('');
-            }}
-          >
-            Pisah Halaman
-          </button>
+        <div className="dropzone-actions">
+          <div className="segmented" role="group" aria-label="Mode Gabung atau Pisah">
+            <button
+              type="button"
+              className="segmented-btn"
+              aria-pressed={mode === 'merge'}
+              disabled={isProcessing}
+              onClick={() => {
+                setMode('merge');
+                setErrorMessage('');
+              }}
+            >
+              Gabung PDF
+            </button>
+            <button
+              type="button"
+              className="segmented-btn"
+              aria-pressed={mode === 'split'}
+              disabled={isProcessing}
+              onClick={() => {
+                setMode('split');
+                setErrorMessage('');
+              }}
+            >
+              Pisah Halaman
+            </button>
+          </div>
+          {onBackHome && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={onBackHome}
+            >
+              &larr; Semua Alat
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="merge-grid">
-        <div className="surface-pane stage-pane">
-          {mode === 'merge' ? (
-            <Stage3D
-              mode={mergeQueue.length === 0 ? 'empty' : 'folio'}
-              formatTag="GABUNG PDF"
-              title={
-                mergeQueue.length === 0
-                  ? 'Antrean PDF kosong'
-                  : `${mergeQueue.length} berkas dalam antrean`
+      <input
+        ref={mergeInputRef}
+        type="file"
+        className="file-input-hidden"
+        multiple
+        accept=".pdf,application/pdf"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            void handleAddMergeFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={splitInputRef}
+        type="file"
+        className="file-input-hidden"
+        accept=".pdf,application/pdf"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleLoadSplitFile(file);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {isProcessing && (
+        <div className="workflow-focused-stage">
+          <GeneralLoader
+            variant="focused"
+            title={
+              mode === 'merge'
+                ? 'Menggabungkan Berkas PDF'
+                : 'Memisahkan Halaman PDF'
+            }
+            subtitle="Menyalin dan menyusun struktur halaman PDF secara lokal di peramban..."
+            onCancel={handleCancelProcessing}
+            motionPaused={motionPaused}
+          />
+        </div>
+      )}
+
+      {!isProcessing && mode === 'merge' && mergeArtifact && mergeDownloadUrl && (
+        <div className="workflow-result-stage">
+          <div
+            className="surface-pane workflow-result-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="workflow-result-top">
+              <button
+                type="button"
+                className="workflow-back-circle"
+                aria-label="Kembali ke antrean penggabungan"
+                title="Kembali ke pengaturan"
+                onClick={clearMergeOutput}
+              >
+                &larr;
+              </button>
+              <span className="workflow-result-badge">Selesai</span>
+            </div>
+
+            <div className="workflow-result-body">
+              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <p className="workflow-result-summary">
+                <strong>{mergeArtifact.fileName}</strong> ({mergeArtifact.pageCount}{' '}
+                halaman gabungan | {formatBytes(mergeArtifact.sizeBytes)})
+              </p>
+
+              <div className="workflow-result-actions">
+                <a
+                  href={mergeDownloadUrl}
+                  download={mergeArtifact.fileName}
+                  className="btn-primary download-link workflow-download-btn"
+                >
+                  Unduh {mergeArtifact.fileName}
+                </a>
+              </div>
+
+              <div className="workflow-result-secondary">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleResetActive}
+                >
+                  Gabungkan Berkas Lain
+                </button>
+                {onBackHome && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onBackHome}
+                  >
+                    Kembali ke Beranda
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!isProcessing && mode === 'split' && splitResult && splitUrls && (
+        <div className="workflow-result-stage">
+          <div
+            className="surface-pane workflow-result-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="workflow-result-top">
+              <button
+                type="button"
+                className="workflow-back-circle"
+                aria-label="Kembali ke pengaturan pemisahan"
+                title="Kembali ke pengaturan"
+                onClick={clearSplitOutput}
+              >
+                &larr;
+              </button>
+              <span className="workflow-result-badge">Selesai</span>
+            </div>
+
+            <div className="workflow-result-body">
+              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <p className="workflow-result-summary">
+                <strong>{splitResult.primaryArtifact.fileName}</strong> (
+                {splitResult.individualArtifacts.length} berkas keluaran |{' '}
+                {formatBytes(splitResult.primaryArtifact.sizeBytes)})
+              </p>
+
+              <div className="workflow-result-actions">
+                <a
+                  href={splitUrls.primary}
+                  download={splitResult.primaryArtifact.fileName}
+                  className="btn-primary download-link workflow-download-btn"
+                >
+                  Unduh {splitResult.primaryArtifact.fileName}
+                </a>
+              </div>
+
+              <div className="workflow-result-secondary">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleResetActive}
+                >
+                  Pisahkan Berkas Lain
+                </button>
+                {onBackHome && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onBackHome}
+                  >
+                    Kembali ke Beranda
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {splitResult.individualArtifacts.length > 1 && (
+              <div className="result-list">
+                {splitResult.individualArtifacts.map((art, idx) => (
+                  <div key={`${art.fileName}-${idx}`} className="result-row">
+                    <div className="result-row-info">
+                      <span className="result-row-name">{art.fileName}</span>
+                      <span className="result-row-meta">
+                        {art.pageCount} halaman | {formatBytes(art.sizeBytes)}
+                      </span>
+                    </div>
+                    <a
+                      href={splitUrls.individuals[idx]}
+                      download={art.fileName}
+                      className="btn-secondary download-link"
+                    >
+                      Unduh
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {isUploadStage && (
+        <div className="workflow-upload-stage surface-pane">
+          <div className="workflow-upload-head">
+            <div className="workflow-upload-pill">
+              <ToolIcon
+                id={mode === 'merge' ? 'merge' : 'split'}
+                className="workflow-upload-icon"
+              />
+              <span>{mode === 'merge' ? 'Gabung PDF' : 'Pisah Halaman PDF'}</span>
+            </div>
+          </div>
+
+          <Stage3D
+            mode="empty"
+            formatTag={mode === 'merge' ? 'GABUNG PDF' : 'PISAH PDF'}
+            title={
+              mode === 'merge' ? 'Antrean PDF kosong' : 'Belum ada PDF dipilih'
+            }
+            metaLeft="0 hal"
+            metaRight={mode === 'merge' ? 'PDF' : 'PDF / ZIP'}
+            captionLeft={
+              mode === 'merge'
+                ? 'Tarik beberapa berkas PDF atau pilih dari perangkat'
+                : 'Tarik satu berkas PDF untuk memisahkan rentang halaman'
+            }
+            captionRight="100% Lokal"
+            motionPaused={motionPaused}
+            isDragOver={isDragOver}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOver(false);
+              if (e.dataTransfer.files.length > 0) {
+                if (mode === 'merge') {
+                  void handleAddMergeFiles(e.dataTransfer.files);
+                } else {
+                  void handleLoadSplitFile(e.dataTransfer.files[0]);
+                }
               }
-              metaLeft={`${totalMergePages} hal`}
-              metaRight="PDF"
-              captionLeft="Susun urutan berkas di panel kanan sebelum menggabungkan"
-              captionRight={`${mergeQueue.length} berkas`}
+            }}
+          />
+
+          {isLoadingFiles ? (
+            <GeneralLoader
+              variant="panel"
+              title="Memuat Struktur PDF"
+              subtitle="Membaca jumlah halaman dan menyiapkan antrean lokal..."
               motionPaused={motionPaused}
             />
           ) : (
-            <Stage3D
-              mode={splitSource ? 'fan' : 'empty'}
-              formatTag="PISAH PDF"
-              title={splitSource ? splitSource.doc.name : 'Belum ada PDF dipilih'}
-              metaLeft={splitSource ? `${splitSource.pageCount} hal` : '0 hal'}
-              metaRight={splitRangeInput || '-'}
-              captionLeft="Masukkan rentang halaman dipisahkan tanda koma (contoh: 1-2, 3)"
-              captionRight="PDF / ZIP"
-              motionPaused={motionPaused}
-            />
-          )}
-
-          {isBusy && (
-            <PrintLoader
-              title="Memproses Struktur PDF"
-              description="Menyalin dan menyusun halaman dokumen secara lokal..."
-            />
+            <div
+              className={`dropzone workflow-upload-dropzone${isDragOver ? ' is-dragover' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer.files.length > 0) {
+                  if (mode === 'merge') {
+                    void handleAddMergeFiles(e.dataTransfer.files);
+                  } else {
+                    void handleLoadSplitFile(e.dataTransfer.files[0]);
+                  }
+                }
+              }}
+            >
+              <div className="dropzone-info">
+                <span className="dropzone-title">
+                  {mode === 'merge'
+                    ? 'Pilih Berkas PDF untuk Digabungkan'
+                    : 'Pilih Berkas PDF untuk Dipisahkan'}
+                </span>
+                <span className="dropzone-hint">
+                  {mode === 'merge'
+                    ? 'Tambahkan minimal 2 berkas PDF untuk menyusun satu bundel utuh.'
+                    : 'Muat PDF lalu tentukan rentang halaman seperti 1-2, 3.'}
+                </span>
+              </div>
+              <div className="dropzone-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() =>
+                    mode === 'merge'
+                      ? mergeInputRef.current?.click()
+                      : splitInputRef.current?.click()
+                  }
+                >
+                  {mode === 'merge' ? 'Pilih Berkas PDF' : 'Pilih PDF'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    mode === 'merge'
+                      ? void handleAddSamplePair()
+                      : void handleLoadSplitSample()
+                  }
+                >
+                  {mode === 'merge'
+                    ? 'Tambah Contoh PDF'
+                    : 'Buat PDF Contoh Nyata'}
+                </button>
+              </div>
+            </div>
           )}
 
           {errorMessage && (
@@ -338,52 +647,86 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             </div>
           )}
         </div>
+      )}
 
-        <div className="surface-pane controls-pane">
-          {mode === 'merge' ? (
-            <>
-              <input
-                ref={mergeInputRef}
-                type="file"
-                className="file-input-hidden"
-                multiple
-                accept=".pdf,application/pdf"
-                onChange={(e) => {
-                  if (e.target.files && e.target.files.length > 0) {
-                    void handleAddMergeFiles(e.target.files);
-                  }
-                  e.target.value = '';
-                }}
+      {!isProcessing && !hasResult && !isUploadStage && (
+        <div className="merge-grid">
+          <div className="surface-pane stage-pane">
+            {mode === 'merge' ? (
+              <Stage3D
+                mode="folio"
+                formatTag="GABUNG PDF"
+                title={`${mergeQueue.length} berkas dalam antrean`}
+                metaLeft={`${totalMergePages} hal`}
+                metaRight="PDF"
+                captionLeft="Susun urutan berkas di panel kanan sebelum menggabungkan"
+                captionRight={`${mergeQueue.length} berkas`}
+                motionPaused={motionPaused}
               />
+            ) : (
+              <Stage3D
+                mode="fan"
+                formatTag="PISAH PDF"
+                title={splitSource?.doc.name ?? ''}
+                metaLeft={`${splitSource?.pageCount ?? 0} hal`}
+                metaRight={splitRangeInput || '-'}
+                captionLeft="Masukkan rentang halaman dipisahkan tanda koma (contoh: 1-2, 3)"
+                captionRight="PDF / ZIP"
+                motionPaused={motionPaused}
+              />
+            )}
 
-              <div className="dropzone">
-                <div className="dropzone-info">
-                  <span className="dropzone-title">Antrean Penggabungan</span>
-                  <span className="dropzone-hint">
-                    Tambahkan minimal 2 berkas PDF untuk digabungkan berurutan.
-                  </span>
+            {isLoadingFiles && (
+              <GeneralLoader
+                variant="panel"
+                title="Memeriksa Berkas PDF"
+                subtitle="Membaca struktur halaman dokumen secara lokal..."
+                motionPaused={motionPaused}
+              />
+            )}
+
+            {errorMessage && (
+              <div className="state-panel state-panel--error" role="alert">
+                <div className="state-heading-row">
+                  <h3 className="state-title">Periksa Masukan Anda</h3>
                 </div>
-                <div className="dropzone-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={isBusy}
-                    onClick={() => mergeInputRef.current?.click()}
-                  >
-                    Tambah PDF
-                  </button>
-                  <button
-                    type="button"
-                    className="chip-btn"
-                    disabled={isBusy}
-                    onClick={() => void handleAddSamplePair()}
-                  >
-                    Tambah Contoh PDF
-                  </button>
-                </div>
+                <p className="control-help">{errorMessage}</p>
               </div>
+            )}
+          </div>
 
-              {mergeQueue.length > 0 && (
+          <aside className="surface-pane controls-pane">
+            {mode === 'merge' ? (
+              <>
+                <div className="dropzone">
+                  <div className="dropzone-info">
+                    <span className="dropzone-title">
+                      Antrean Penggabungan ({mergeQueue.length})
+                    </span>
+                    <span className="dropzone-hint">
+                      Total {totalMergePages} halaman siap disatukan.
+                    </span>
+                  </div>
+                  <div className="dropzone-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={isLoadingFiles}
+                      onClick={() => mergeInputRef.current?.click()}
+                    >
+                      + Tambah PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={isLoadingFiles}
+                      onClick={handleResetActive}
+                    >
+                      Bersihkan
+                    </button>
+                  </div>
+                </div>
+
                 <ul className="queue-list">
                   {mergeQueue.map((item, idx) => (
                     <li key={item.doc.id} className="queue-row">
@@ -429,180 +772,95 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     </li>
                   ))}
                 </ul>
-              )}
 
-              <div className="control-group">
-                <label className="control-label" htmlFor="merge-output-name">
-                  Nama Berkas Keluaran
-                </label>
-                <input
-                  id="merge-output-name"
-                  type="text"
-                  className="text-input"
-                  value={mergeOutputName}
-                  onChange={(e) => setMergeOutputName(e.target.value)}
-                />
-              </div>
+                <div className="control-group">
+                  <label className="control-label" htmlFor="merge-output-name">
+                    Nama Berkas Keluaran
+                  </label>
+                  <input
+                    id="merge-output-name"
+                    type="text"
+                    className="text-input"
+                    value={mergeOutputName}
+                    onChange={(e) => setMergeOutputName(e.target.value)}
+                  />
+                </div>
 
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={mergeQueue.length < 2 || isBusy}
-                onClick={() => void handleExecuteMerge()}
-              >
-                {isBusy ? 'Menggabungkan...' : 'Gabungkan PDF'}
-              </button>
-
-              {mergeArtifact && mergeDownloadUrl && (
-                <div
-                  className="state-panel state-panel--complete"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <div className="state-heading-row">
-                    <h3 className="state-title">Penggabungan Berhasil</h3>
-                    <span className="state-metric">
-                      {formatBytes(mergeArtifact.sizeBytes)}
+                <div className="controls-cta-pin">
+                  <button
+                    type="button"
+                    className="btn-primary controls-cta-full"
+                    disabled={mergeQueue.length < 2 || isLoadingFiles}
+                    onClick={() => void handleExecuteMerge()}
+                  >
+                    Gabungkan PDF
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="active-file-bar">
+                  <div className="active-file-meta">
+                    <span className="active-file-name">
+                      {splitSource?.doc.name}
+                    </span>
+                    <span className="active-file-specs">
+                      {splitSource?.pageCount} halaman |{' '}
+                      {splitSource ? formatBytes(splitSource.doc.sizeBytes) : ''}
                     </span>
                   </div>
+                  <div className="dropzone-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={isLoadingFiles}
+                      onClick={() => splitInputRef.current?.click()}
+                    >
+                      Ganti PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={handleResetActive}
+                    >
+                      Bersihkan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="control-group">
+                  <label className="control-label" htmlFor="split-range-input">
+                    Rentang Halaman
+                  </label>
+                  <input
+                    id="split-range-input"
+                    type="text"
+                    className="text-input"
+                    placeholder="Contoh: 1-2, 3"
+                    value={splitRangeInput}
+                    onChange={(e) => setSplitRangeInput(e.target.value)}
+                  />
                   <p className="control-help">
-                    {mergeArtifact.fileName} terdiri dari {mergeArtifact.pageCount}{' '}
-                    halaman gabungan.
+                    Pisahkan setiap berkas keluaran dengan koma. Contoh:{' '}
+                    <code>1-2, 3</code> menghasilkan 2 berkas PDF terpisah.
                   </p>
-                  <a
-                    href={mergeDownloadUrl}
-                    download={mergeArtifact.fileName}
-                    className="btn-primary download-link"
-                  >
-                    Unduh {mergeArtifact.fileName}
-                  </a>
                 </div>
-              )}
-            </>
-          ) : (
-            <>
-              <input
-                ref={splitInputRef}
-                type="file"
-                className="file-input-hidden"
-                accept=".pdf,application/pdf"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    void handleLoadSplitFile(file);
-                  }
-                  e.target.value = '';
-                }}
-              />
 
-              <div className="dropzone">
-                <div className="dropzone-info">
-                  <span className="dropzone-title">
-                    {splitSource ? splitSource.doc.name : 'Pilih Berkas PDF Sumber'}
-                  </span>
-                  <span className="dropzone-hint">
-                    {splitSource
-                      ? `Total ${splitSource.pageCount} halaman (${formatBytes(
-                          splitSource.doc.sizeBytes
-                        )})`
-                      : 'Muat PDF untuk dipisahkan ke beberapa berkas berdasarkan rentang halaman.'}
-                  </span>
-                </div>
-                <div className="dropzone-actions">
+                <div className="controls-cta-pin">
                   <button
                     type="button"
-                    className="btn-secondary"
-                    disabled={isBusy}
-                    onClick={() => splitInputRef.current?.click()}
+                    className="btn-primary controls-cta-full"
+                    disabled={!splitSource || !splitRangeInput.trim() || isLoadingFiles}
+                    onClick={() => void handleExecuteSplit()}
                   >
-                    Pilih PDF
-                  </button>
-                  <button
-                    type="button"
-                    className="chip-btn"
-                    disabled={isBusy}
-                    onClick={() => void handleLoadSplitSample()}
-                  >
-                    Buat PDF Contoh Nyata
+                    Pisahkan Halaman
                   </button>
                 </div>
-              </div>
-
-              <div className="control-group">
-                <label className="control-label" htmlFor="split-range-input">
-                  Rentang Halaman
-                </label>
-                <input
-                  id="split-range-input"
-                  type="text"
-                  className="text-input"
-                  placeholder="Contoh: 1-2, 3"
-                  value={splitRangeInput}
-                  onChange={(e) => setSplitRangeInput(e.target.value)}
-                />
-                <p className="control-help">
-                  Pisahkan setiap berkas keluaran dengan koma. Contoh:{' '}
-                  <code>1-2, 3</code> menghasilkan 2 berkas PDF terpisah.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!splitSource || !splitRangeInput.trim() || isBusy}
-                onClick={() => void handleExecuteSplit()}
-              >
-                {isBusy ? 'Memisahkan...' : 'Pisahkan Halaman'}
-              </button>
-
-              {splitResult && splitUrls && (
-                <div
-                  className="state-panel state-panel--complete"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <div className="state-heading-row">
-                    <h3 className="state-title">Pemisahan Selesai</h3>
-                    <span className="state-metric">
-                      {formatBytes(splitResult.primaryArtifact.sizeBytes)}
-                    </span>
-                  </div>
-
-                  <a
-                    href={splitUrls.primary}
-                    download={splitResult.primaryArtifact.fileName}
-                    className="btn-primary download-link"
-                  >
-                    Unduh {splitResult.primaryArtifact.fileName}
-                  </a>
-
-                  {splitResult.individualArtifacts.length > 1 && (
-                    <div className="result-list">
-                      {splitResult.individualArtifacts.map((art, idx) => (
-                        <div key={`${art.fileName}-${idx}`} className="result-row">
-                          <div className="result-row-info">
-                            <span className="result-row-name">{art.fileName}</span>
-                            <span className="result-row-meta">
-                              {art.pageCount} halaman | {formatBytes(art.sizeBytes)}
-                            </span>
-                          </div>
-                          <a
-                            href={splitUrls.individuals[idx]}
-                            download={art.fileName}
-                            className="btn-secondary download-link"
-                          >
-                            Unduh
-                          </a>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+              </>
+            )}
+          </aside>
         </div>
-      </div>
+      )}
     </section>
   );
 };

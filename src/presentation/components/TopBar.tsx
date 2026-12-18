@@ -22,7 +22,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <div className="brand">
+        <button
+          type="button"
+          className="brand brand-btn"
+          onClick={() => onSelectWorkspace('dashboard')}
+          aria-label="Kembali ke Beranda LokiDocument"
+        >
           <svg
             className="brand-mark"
             viewBox="0 0 36 36"
@@ -48,7 +53,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="brand-name">LokiDocument</span>
             <span className="brand-sub">Editorial Print Studio</span>
           </div>
-        </div>
+        </button>
 
         <nav
           className="workspace-tabs"
@@ -99,20 +104,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             Gabung &amp; Pisah
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-support"
-            aria-controls="panel-support"
-            aria-selected={activeWorkspace === 'support'}
-            className="workspace-tab"
-            onClick={() => onSelectWorkspace('support')}
-          >
-            Bantuan &amp; CS
-          </button>
         </nav>
 
         <div className="topbar-controls">
+          <button
+            type="button"
+            id="btn-support-hub"
+            className="icon-btn topbar-support-btn"
+            aria-pressed={activeWorkspace === 'support'}
+            onClick={() => onSelectWorkspace('support')}
+          >
+            <span className="topbar-support-dot" aria-hidden="true" />
+            <span>Pusat Bantuan</span>
+          </button>
+          <span className="topbar-divider" aria-hidden="true" />
           <button
             type="button"
             className="icon-btn"

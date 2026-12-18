@@ -46,6 +46,39 @@
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-hero: clamp(1.875rem, 1.35rem + 2vw, 2.75rem);
+
+  --tool-word-bg: rgba(29, 78, 137, 0.11);
+  --tool-word-ink: #1D4E89;
+  --tool-excel-bg: rgba(34, 102, 68, 0.11);
+  --tool-excel-ink: #226644;
+  --tool-png-bg: rgba(168, 102, 20, 0.12);
+  --tool-png-ink: #9A5B10;
+  --tool-jpg-bg: rgba(166, 52, 70, 0.11);
+  --tool-jpg-ink: #A63446;
+  --tool-webp-bg: rgba(22, 108, 114, 0.11);
+  --tool-webp-ink: #166C72;
+  --tool-pdf-bg: rgba(184, 59, 36, 0.11);
+  --tool-pdf-ink: #B83B24;
+  --tool-text-bg: rgba(74, 70, 64, 0.11);
+  --tool-text-ink: #3D3832;
+  --tool-editor-bg: rgba(72, 61, 139, 0.11);
+  --tool-editor-ink: #483D8B;
+  --tool-merge-bg: rgba(184, 59, 36, 0.12);
+  --tool-merge-ink: #B83B24;
+  --tool-split-bg: rgba(47, 93, 70, 0.12);
+  --tool-split-ink: #2F5D46;
+
+  --pill-active-bg: #1A1816;
+  --pill-active-ink: #FDFBF7;
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -109,4 +142,28 @@
   --shadow-sheet: 0 12px 28px -10px rgba(0, 0, 0, 0.52), 0 2px 6px -1px rgba(0, 0, 0, 0.34);
   --shadow-stack: 0 24px 48px -16px rgba(0, 0, 0, 0.68), 0 8px 18px -6px rgba(0, 0, 0, 0.42);
   --shadow-popover: 0 16px 36px -12px rgba(0, 0, 0, 0.66);
+
+  --tool-word-bg: rgba(108, 168, 232, 0.16);
+  --tool-word-ink: #7FB7F0;
+  --tool-excel-bg: rgba(104, 168, 134, 0.16);
+  --tool-excel-ink: #7AC29C;
+  --tool-png-bg: rgba(232, 178, 86, 0.16);
+  --tool-png-ink: #E8B862;
+  --tool-jpg-bg: rgba(236, 134, 150, 0.16);
+  --tool-jpg-ink: #EE92A1;
+  --tool-webp-bg: rgba(96, 194, 198, 0.16);
+  --tool-webp-ink: #74CDD1;
+  --tool-pdf-bg: rgba(228, 93, 68, 0.16);
+  --tool-pdf-ink: #EB7862;
+  --tool-text-bg: rgba(181, 172, 160, 0.16);
+  --tool-text-ink: #D4CCC2;
+  --tool-editor-bg: rgba(154, 144, 224, 0.16);
+  --tool-editor-ink: #B4ABEE;
+  --tool-merge-bg: rgba(228, 93, 68, 0.16);
+  --tool-merge-ink: #EB7862;
+  --tool-split-bg: rgba(104, 168, 134, 0.16);
+  --tool-split-ink: #7AC29C;
+
+  --pill-active-bg: #F2EDE4;
+  --pill-active-ink: #141312;
 }

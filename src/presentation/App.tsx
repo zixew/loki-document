@@ -86,24 +86,33 @@ export const App: React.FC = () => {
             initialFormat={convertPreset.format}
             initialOcrMode={convertPreset.ocrMode}
             presetNonce={convertPreset.nonce}
+            onBackHome={() => setActiveWorkspace('dashboard')}
           />
         )}
-        {activeWorkspace === 'editor' && <PdfEditorWorkspace />}
+        {activeWorkspace === 'editor' && (
+          <PdfEditorWorkspace motionPaused={motionPaused} />
+        )}
         {activeWorkspace === 'merge' && (
           <MergeSplitWorkspace
             motionPaused={motionPaused}
             initialMode={mergePreset.mode}
             presetNonce={mergePreset.nonce}
+            onBackHome={() => setActiveWorkspace('dashboard')}
           />
         )}
-        {activeWorkspace === 'support' && <SupportWorkspace />}
+        {activeWorkspace === 'support' && (
+          <SupportWorkspace
+            motionPaused={motionPaused}
+            onBackToTools={() => setActiveWorkspace('dashboard')}
+          />
+        )}
       </main>
 
       {activeWorkspace !== 'support' && (
         <button
           type="button"
           className="floating-support-btn"
-          aria-label="Buka halaman Bantuan dan Layanan Pelanggan"
+          aria-label="Buka Pusat Bantuan dan Layanan Pelanggan"
           onClick={() => setActiveWorkspace('support')}
         >
           <span className="floating-support-dot" aria-hidden="true" />

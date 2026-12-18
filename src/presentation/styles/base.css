@@ -124,7 +124,10 @@ textarea:disabled,
 [data-motion="paused"] .paper-sheet,
 [data-motion="paused"] .ocr-scanline,
 [data-motion="paused"] .loader-ring,
-[data-motion="paused"] .loader-bar {
+[data-motion="paused"] .loader-bar,
+[data-motion="paused"] .gl-ring,
+[data-motion="paused"] .gl-sheet,
+[data-motion="paused"] .gl-bar {
   animation-play-state: paused !important;
   transition: none !important;
 }

@@ -8,7 +8,13 @@ import type {
 } from '@/domain/entities/SupportTicket';
 import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
+import { GeneralLoader } from '../components/GeneralLoader';
 import { formatBytes } from '../utils/fileHelpers';
+
+interface SupportWorkspaceProps {
+  motionPaused?: boolean;
+  onBackToTools?: () => void;
+}
 
 const FEATURE_AREAS: SupportFeatureArea[] = [
   'Konversi & OCR',
@@ -101,9 +107,14 @@ function formatDateTimeId(iso: string): string {
   }
 }
 
-export const SupportWorkspace: React.FC = () => {
+export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
+  motionPaused = false,
+  onBackToTools,
+}) => {
   const mountTimeRef = useRef<number>(Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const attachmentsRef = useRef<LocalAttachmentItem[]>([]);
 
   // Ticket submission form state
   const [featureArea, setFeatureArea] = useState<SupportFeatureArea>('Konversi & OCR');
@@ -133,14 +144,21 @@ export const SupportWorkspace: React.FC = () => {
   const [trackedTicket, setTrackedTicket] = useState<SupportTicketDetails | null>(null);
 
   useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
     return () => {
-      attachments.forEach((item) => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      attachmentsRef.current.forEach((item) => {
         if (item.previewUrl) {
           URL.revokeObjectURL(item.previewUrl);
         }
       });
     };
-  }, [attachments]);
+  }, []);
 
   const handleAddAttachments = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
@@ -269,7 +287,13 @@ export const SupportWorkspace: React.FC = () => {
     try {
       await navigator.clipboard.writeText(ticketId);
       setCopiedTicketId(true);
-      window.setTimeout(() => setCopiedTicketId(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedTicketId(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       setCopiedTicketId(false);
     }
@@ -302,18 +326,27 @@ export const SupportWorkspace: React.FC = () => {
   return (
     <section
       id="panel-support"
-      role="tabpanel"
-      aria-labelledby="tab-support"
-      className="workspace-panel"
+      aria-label="Pusat Bantuan dan Layanan Pelanggan"
+      className="workspace-panel support-standalone"
     >
-      <div className="workspace-header">
-        <div>
+      <div className="support-standalone-bar surface-pane">
+        <div className="support-standalone-copy">
+          <span className="support-kicker">Pusat Bantuan Terpisah</span>
           <h1 className="workspace-title">Bantuan &amp; Layanan Pelanggan</h1>
           <p className="workspace-desc">
             Laporkan kendala teknis, ketepatan OCR, atau ajukan permintaan fitur baru
             dan pantau progres penyelesaian tiket Anda secara langsung.
           </p>
         </div>
+        {onBackToTools && (
+          <button
+            type="button"
+            className="btn-secondary support-back-btn"
+            onClick={onBackToTools}
+          >
+            &larr; Kembali ke Alat Dokumen
+          </button>
+        )}
       </div>
 
       <div className="support-grid">
@@ -530,18 +563,13 @@ export const SupportWorkspace: React.FC = () => {
           </div>
 
           {isSubmitting && (
-            <div className="control-group" role="status" aria-live="polite">
-              <div className="state-heading-row">
-                <span className="control-help">Mengirim tiket ke server...</span>
-                <span className="state-metric">{uploadPercent}%</span>
-              </div>
-              <div className="progress-track" aria-hidden="true">
-                <div
-                  className="progress-fill"
-                  style={{ transform: `scaleX(${uploadPercent / 100})` }}
-                />
-              </div>
-            </div>
+            <GeneralLoader
+              variant="inline"
+              title="Mengirim Tiket Bantuan"
+              subtitle="Mengunggah deskripsi dan lampiran ke pusat layanan..."
+              percent={uploadPercent}
+              motionPaused={motionPaused}
+            />
           )}
 
           {submitError && (
@@ -643,6 +671,15 @@ export const SupportWorkspace: React.FC = () => {
                   ))}
                 </div>
               </div>
+            )}
+
+            {isTracking && (
+              <GeneralLoader
+                variant="inline"
+                title="Memeriksa Status Tiket"
+                subtitle="Mengambil pembaruan terbaru dari layanan pelanggan..."
+                motionPaused={motionPaused}
+              />
             )}
 
             {trackError && (

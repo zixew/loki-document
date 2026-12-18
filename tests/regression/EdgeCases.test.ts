@@ -298,22 +298,24 @@ describe('Regression & Edge Cases', () => {
       // First conversion
       fireEvent.click(screen.getByRole('button', { name: /Mulai Konversi/i }));
       await waitFor(() => {
-        expect(screen.getByText('Konversi Selesai')).toBeTruthy();
+        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
       });
 
       // Second conversion (previously broken because useEffect([downloadUrls]) aborted new controller!)
-      fireEvent.click(screen.getByRole('button', { name: /Konversi Ulang/i }));
+      fireEvent.click(
+        screen.getByRole('button', { name: /Kembali ke pengaturan konversi/i })
+      );
       fireEvent.click(screen.getByRole('button', { name: /Mulai Konversi/i }));
 
       await waitFor(() => {
-        expect(screen.getByText('Konversi Selesai')).toBeTruthy();
+        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
       });
       expect(executeSpy).toHaveBeenCalledTimes(2);
     });
 
     it('ConvertWorkspace: rejects unsupported file dropped onto dropzone', async () => {
       render(React.createElement(ConvertWorkspace, { motionPaused: true }));
-      const dropzone = screen.getByText(/Muat Dokumen Sumber/i).closest('.dropzone')!;
+      const dropzone = screen.getByText(/Pilih Dokumen Sumber/i).closest('.dropzone')!;
       const badFile = new File(['abc'], 'archive.zip', { type: 'application/zip' });
 
       fireEvent.drop(dropzone, {
@@ -399,7 +401,7 @@ describe('Regression & Edge Cases', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /Gabungkan PDF/i }));
       await waitFor(() => {
-        expect(screen.getByText(/Penggabungan Berhasil/i)).toBeTruthy();
+        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
       });
       const mergeUrl = createdUrls[0];
       expect(mergeUrl).toBeDefined();
@@ -412,7 +414,7 @@ describe('Regression & Edge Cases', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: /Pisahkan Halaman/i }));
       await waitFor(() => {
-        expect(screen.getByText(/Pemisahan Selesai/i)).toBeTruthy();
+        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
       });
 
       // Merge URL must NOT have been revoked by Split completing

@@ -27,6 +27,8 @@ export interface SupportDiagnostics {
 }
 
 export interface SupportTicketRequest {
+  appId?: string;
+  appName?: string;
   featureArea: SupportFeatureArea;
   category: SupportCategory;
   title: string;

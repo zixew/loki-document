@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type StageMode = 'stack' | 'fan' | 'folio' | 'scanning' | 'empty';
 
@@ -32,7 +32,17 @@ export const Stage3D: React.FC<Stage3DProps> = ({
   onDrop,
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const rafIdRef = useRef<number | null>(null);
   const [tilt, setTilt] = useState({ x: 10, y: -14 });
+
+  useEffect(() => {
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (motionPaused) {
@@ -42,16 +52,30 @@ export const Stage3D: React.FC<Stage3DProps> = ({
     if (!el) {
       return;
     }
-    const rect = el.getBoundingClientRect();
-    const normX = (event.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
-    const normY = (event.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
-    setTilt({
-      x: Math.round((10 - normY * 18) * 10) / 10,
-      y: Math.round((-14 + normX * 24) * 10) / 10,
+    const clientX = event.clientX;
+    const clientY = event.clientY;
+
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+    }
+
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const rect = el.getBoundingClientRect();
+      const normX = (clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
+      const normY = (clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
+      setTilt({
+        x: Math.round((10 - normY * 18) * 10) / 10,
+        y: Math.round((-14 + normX * 24) * 10) / 10,
+      });
     });
   };
 
   const handlePointerLeave = () => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
     setTilt({ x: 10, y: -14 });
   };
 
