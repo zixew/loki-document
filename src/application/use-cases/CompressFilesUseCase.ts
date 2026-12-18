@@ -1,8 +1,16 @@
 import {
   calculateCompressionStats,
   type CompressedImageItemResult,
+  type CompressedImageOutput,
   type ImageBatchCompressionResult,
   type ImageCompressionOptions,
+  type OfficeCompressionEngineOutput,
+  type OfficeCompressionOptions,
+  type OfficeCompressionResult,
+  type OfficeDocumentKind,
+  type OfficeMaxImageWidth,
+  type PdfCompressionDpi,
+  type PdfCompressionEngineMode,
   type PdfCompressionOptions,
   type PdfCompressionResult,
 } from '@/domain/entities/Compression';
@@ -21,11 +29,39 @@ import {
 import type {
   IArchiveEngine,
   IImageCompressor,
+  IOfficeCompressor,
   IPdfEngine,
 } from '@/domain/ports/Engines';
 
 const SUPPORTED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp']);
 const SUPPORTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+const PDF_TARGET_STEPS: ReadonlyArray<{
+  dpi: PdfCompressionDpi;
+  jpegQuality: number;
+}> = [
+  { dpi: 150, jpegQuality: 0.75 },
+  { dpi: 120, jpegQuality: 0.58 },
+  { dpi: 96, jpegQuality: 0.42 },
+  { dpi: 72, jpegQuality: 0.3 },
+];
+
+const OFFICE_TARGET_STEPS: ReadonlyArray<{
+  imageQuality: number;
+  maxImageWidth: OfficeMaxImageWidth;
+}> = [
+  { imageQuality: 78, maxImageWidth: '1600' },
+  { imageQuality: 55, maxImageWidth: '1080' },
+  { imageQuality: 35, maxImageWidth: '720' },
+];
+
+const IMAGE_TARGET_RESIZE_STEPS: ReadonlyArray<'1280' | '800'> = ['1280', '800'];
+
+function assertValidTargetSizeKb(targetSizeKb: number | undefined): void {
+  if (targetSizeKb !== undefined && (!Number.isFinite(targetSizeKb) || targetSizeKb <= 0)) {
+    throw new InvalidFileError('Target ukuran berkas harus lebih besar dari 0 KB.');
+  }
+}
 
 function getExtension(fileName: string): string {
   const dot = fileName.lastIndexOf('.');
@@ -62,7 +98,8 @@ export class CompressFilesUseCase {
   constructor(
     private readonly pdfEngine: IPdfEngine,
     private readonly imageCompressor: IImageCompressor,
-    private readonly archiveEngine: IArchiveEngine
+    private readonly archiveEngine: IArchiveEngine,
+    private readonly officeCompressor?: IOfficeCompressor
   ) {}
 
   public async compressPdf(
@@ -83,10 +120,15 @@ export class CompressFilesUseCase {
       );
     }
 
+    assertValidTargetSizeKb(options.targetSizeKb);
+
     const normalizedOptions: PdfCompressionOptions = {
       ...options,
       jpegQuality: Math.max(0.3, Math.min(0.95, options.jpegQuality)),
     };
+    const hasTarget =
+      normalizedOptions.targetSizeKb !== undefined && normalizedOptions.targetSizeKb > 0;
+    const targetBytes = hasTarget ? Math.round(normalizedOptions.targetSizeKb! * 1024) : undefined;
 
     onProgress?.({
       stage: 'reading',
@@ -95,19 +137,81 @@ export class CompressFilesUseCase {
     });
 
     try {
-      const compressedRaw = await this.pdfEngine.compressPdf(
-        input.bytes,
-        normalizedOptions,
-        (ratio, message) => {
-          const pct = Math.min(92, Math.max(12, Math.round(12 + ratio * 80)));
-          onProgress?.({
-            stage: 'transforming',
-            percent: pct,
-            message,
-          });
-        },
-        signal
-      );
+      let compressedRaw: Uint8Array;
+      let usedEngineMode: PdfCompressionEngineMode = normalizedOptions.engineMode;
+
+      if (hasTarget && targetBytes !== undefined) {
+        let bestBytes: Uint8Array | null = null;
+
+        if (normalizedOptions.engineMode === 'structure') {
+          const structureOut = await this.pdfEngine.compressPdf(
+            input.bytes,
+            {
+              ...normalizedOptions,
+              engineMode: 'structure',
+              stripMetadata: true,
+            },
+            (ratio, message) => {
+              const pct = Math.min(28, Math.max(12, Math.round(12 + ratio * 16)));
+              onProgress?.({ stage: 'transforming', percent: pct, message });
+            },
+            signal
+          );
+          checkAbort(signal);
+          bestBytes = structureOut;
+          usedEngineMode = 'structure';
+        }
+
+        if (!bestBytes || bestBytes.byteLength > targetBytes) {
+          for (let stepIdx = 0; stepIdx < PDF_TARGET_STEPS.length; stepIdx += 1) {
+            checkAbort(signal);
+            const step = PDF_TARGET_STEPS[stepIdx];
+            const bandStart = 28 + Math.round((stepIdx / PDF_TARGET_STEPS.length) * 64);
+            const bandSpan = Math.round(64 / PDF_TARGET_STEPS.length);
+
+            const candidate = await this.pdfEngine.compressPdf(
+              input.bytes,
+              {
+                ...normalizedOptions,
+                engineMode: 'raster',
+                dpi: step.dpi,
+                jpegQuality: step.jpegQuality,
+                stripMetadata: true,
+              },
+              (ratio, message) => {
+                const pct = Math.min(92, Math.max(bandStart, Math.round(bandStart + ratio * bandSpan)));
+                onProgress?.({ stage: 'transforming', percent: pct, message });
+              },
+              signal
+            );
+            checkAbort(signal);
+
+            if (!bestBytes || candidate.byteLength < bestBytes.byteLength) {
+              bestBytes = candidate;
+              usedEngineMode = 'raster';
+            }
+            if (bestBytes.byteLength <= targetBytes) {
+              break;
+            }
+          }
+        }
+
+        compressedRaw = bestBytes!;
+      } else {
+        compressedRaw = await this.pdfEngine.compressPdf(
+          input.bytes,
+          normalizedOptions,
+          (ratio, message) => {
+            const pct = Math.min(92, Math.max(12, Math.round(12 + ratio * 80)));
+            onProgress?.({
+              stage: 'transforming',
+              percent: pct,
+              message,
+            });
+          },
+          signal
+        );
+      }
 
       checkAbort(signal);
 
@@ -119,13 +223,14 @@ export class CompressFilesUseCase {
 
       const originalBytes = input.sizeBytes || input.bytes.byteLength;
       const shouldKeepOriginal =
-        normalizedOptions.engineMode === 'structure' &&
+        !hasTarget &&
+        usedEngineMode === 'structure' &&
         !normalizedOptions.stripMetadata &&
         compressedRaw.byteLength >= originalBytes;
 
       const finalBytes = shouldKeepOriginal ? input.bytes.slice() : compressedRaw;
       const pageCount = await this.pdfEngine.getPageCount(finalBytes);
-      const stats = calculateCompressionStats(originalBytes, finalBytes.byteLength);
+      const stats = calculateCompressionStats(originalBytes, finalBytes.byteLength, targetBytes);
 
       const fileName = `${getBaseName(input.name)}-terkompresi.pdf`;
       const artifact: OutputArtifact = {
@@ -145,7 +250,7 @@ export class CompressFilesUseCase {
       return {
         artifact,
         stats,
-        usedEngineMode: normalizedOptions.engineMode,
+        usedEngineMode,
         keptOriginalBytes: shouldKeepOriginal,
       };
     } catch (err) {
@@ -156,6 +261,147 @@ export class CompressFilesUseCase {
         err instanceof Error
           ? `Gagal mengompresi PDF: ${err.message}`
           : 'Gagal mengompresi berkas PDF.'
+      );
+    }
+  }
+
+  public compressDocx(
+    input: DocumentInput,
+    options: OfficeCompressionOptions,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<OfficeCompressionResult> {
+    return this.compressOffice(input, 'docx', options, onProgress, signal);
+  }
+
+  public compressXlsx(
+    input: DocumentInput,
+    options: OfficeCompressionOptions,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<OfficeCompressionResult> {
+    return this.compressOffice(input, 'xlsx', options, onProgress, signal);
+  }
+
+  private async compressOffice(
+    input: DocumentInput,
+    kind: OfficeDocumentKind,
+    options: OfficeCompressionOptions,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<OfficeCompressionResult> {
+    checkAbort(signal);
+
+    if (!this.officeCompressor) {
+      throw new ConversionFailedError('Mesin kompresi Office belum terpasang.');
+    }
+    if (!input || !input.bytes || input.bytes.byteLength === 0) {
+      throw new InvalidFileError(`Berkas .${kind} kosong atau tidak dapat dibaca.`);
+    }
+    if (getExtension(input.name) !== kind) {
+      throw new InvalidFileError(
+        `Format berkas "${input.name}" bukan .${kind}. Unggah berkas berformat .${kind}.`
+      );
+    }
+
+    assertValidTargetSizeKb(options.targetSizeKb);
+
+    const normalized: OfficeCompressionOptions = {
+      ...options,
+      imageQuality: Math.max(30, Math.min(95, Math.round(options.imageQuality))),
+    };
+    const hasTarget = normalized.targetSizeKb !== undefined && normalized.targetSizeKb > 0;
+    const targetBytes = hasTarget ? Math.round(normalized.targetSizeKb! * 1024) : undefined;
+
+    onProgress?.({ stage: 'reading', percent: 5, message: 'Membuka arsip Office...' });
+
+    try {
+      let engineOutput: OfficeCompressionEngineOutput;
+
+      if (hasTarget && targetBytes !== undefined) {
+        let bestOutput: OfficeCompressionEngineOutput | null = null;
+        for (let stepIdx = 0; stepIdx < OFFICE_TARGET_STEPS.length; stepIdx += 1) {
+          checkAbort(signal);
+          const step = OFFICE_TARGET_STEPS[stepIdx];
+          const bandStart = 10 + Math.round((stepIdx / OFFICE_TARGET_STEPS.length) * 82);
+          const bandSpan = Math.round(82 / OFFICE_TARGET_STEPS.length);
+
+          const candidate = await this.officeCompressor.compressOoxml(
+            input.bytes,
+            kind,
+            {
+              ...normalized,
+              imageQuality: step.imageQuality,
+              maxImageWidth: step.maxImageWidth,
+              stripMetadata: true,
+              removeThumbnail: true,
+            },
+            (ratio, message) =>
+              onProgress?.({
+                stage: 'transforming',
+                percent: Math.min(92, Math.max(bandStart, Math.round(bandStart + ratio * bandSpan))),
+                message,
+              }),
+            signal
+          );
+          checkAbort(signal);
+
+          if (!bestOutput || candidate.bytes.byteLength < bestOutput.bytes.byteLength) {
+            bestOutput = candidate;
+          }
+          if (bestOutput.bytes.byteLength <= targetBytes) {
+            break;
+          }
+        }
+        engineOutput = bestOutput!;
+      } else {
+        engineOutput = await this.officeCompressor.compressOoxml(
+          input.bytes,
+          kind,
+          normalized,
+          (ratio, message) =>
+            onProgress?.({
+              stage: 'transforming',
+              percent: Math.min(92, Math.max(10, Math.round(ratio * 92))),
+              message,
+            }),
+          signal
+        );
+      }
+
+      checkAbort(signal);
+
+      const originalBytes = input.sizeBytes || input.bytes.byteLength;
+      const keepOriginal = engineOutput.bytes.byteLength >= originalBytes;
+      const finalBytes = keepOriginal ? input.bytes.slice() : engineOutput.bytes;
+      const stats = calculateCompressionStats(originalBytes, finalBytes.byteLength, targetBytes);
+
+      onProgress?.({ stage: 'exporting', percent: 100, message: 'Kompresi selesai.' });
+
+      return {
+        artifact: {
+          fileName: `${getBaseName(input.name)}-terkompresi.${kind}`,
+          mimeType:
+            kind === 'docx'
+              ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+              : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          bytes: finalBytes,
+          sizeBytes: finalBytes.byteLength,
+          pageCount: 0,
+        },
+        stats,
+        keptOriginalBytes: keepOriginal,
+        imagesTotal: engineOutput.imagesTotal,
+        imagesRecompressed: engineOutput.imagesRecompressed,
+      };
+    } catch (err) {
+      if (err instanceof DomainError) {
+        throw err;
+      }
+      throw new ConversionFailedError(
+        err instanceof Error
+          ? `Gagal mengompresi berkas .${kind}: ${err.message}`
+          : `Gagal mengompresi berkas .${kind}.`
       );
     }
   }
@@ -183,10 +429,15 @@ export class CompressFilesUseCase {
       }
     }
 
+    assertValidTargetSizeKb(options.targetSizeKb);
+
     const normalizedOptions: ImageCompressionOptions = {
       ...options,
       quality: Math.max(0.1, Math.min(1, options.quality)),
     };
+    const hasTarget =
+      normalizedOptions.targetSizeKb !== undefined && normalizedOptions.targetSizeKb > 0;
+    const targetBytes = hasTarget ? Math.round(normalizedOptions.targetSizeKb! * 1024) : undefined;
 
     onProgress?.({
       stage: 'reading',
@@ -211,14 +462,72 @@ export class CompressFilesUseCase {
           message: `Mengompresi gambar ${i + 1} dari ${inputs.length}: ${doc.name}`,
         });
 
-        const out = await this.imageCompressor.compressImage(
-          {
-            name: doc.name,
-            mimeType: doc.mimeType,
-            bytes: doc.bytes,
-          },
-          normalizedOptions
-        );
+        const imgInput = {
+          name: doc.name,
+          mimeType: doc.mimeType,
+          bytes: doc.bytes,
+        };
+
+        let out: CompressedImageOutput;
+        if (hasTarget && targetBytes !== undefined) {
+          const isSourcePng =
+            getExtension(doc.name) === 'png' || doc.mimeType.toLowerCase() === 'image/png';
+          const effectiveFormat =
+            normalizedOptions.outputFormat === 'png' ||
+            (normalizedOptions.outputFormat === 'original' && isSourcePng)
+              ? 'webp'
+              : normalizedOptions.outputFormat;
+
+          const baseTargetOpts: ImageCompressionOptions = {
+            ...normalizedOptions,
+            outputFormat: effectiveFormat,
+          };
+
+          let low = 0.15;
+          let high = 0.95;
+          let bestFitting: CompressedImageOutput | null = null;
+          let smallestOverall: CompressedImageOutput | null = null;
+
+          for (let iter = 0; iter < 5; iter += 1) {
+            checkAbort(signal);
+            const mid = Math.round(((low + high) / 2) * 100) / 100;
+            const attempt = await this.imageCompressor.compressImage(imgInput, {
+              ...baseTargetOpts,
+              quality: mid,
+            });
+            if (!smallestOverall || attempt.bytes.byteLength < smallestOverall.bytes.byteLength) {
+              smallestOverall = attempt;
+            }
+            if (attempt.bytes.byteLength <= targetBytes) {
+              bestFitting = attempt;
+              low = mid;
+            } else {
+              high = mid;
+            }
+          }
+
+          if (!bestFitting) {
+            for (const preset of IMAGE_TARGET_RESIZE_STEPS) {
+              checkAbort(signal);
+              const attempt = await this.imageCompressor.compressImage(imgInput, {
+                ...baseTargetOpts,
+                quality: 0.15,
+                resizePreset: preset,
+              });
+              if (!smallestOverall || attempt.bytes.byteLength < smallestOverall.bytes.byteLength) {
+                smallestOverall = attempt;
+              }
+              if (attempt.bytes.byteLength <= targetBytes) {
+                bestFitting = attempt;
+                break;
+              }
+            }
+          }
+
+          out = bestFitting ?? smallestOverall!;
+        } else {
+          out = await this.imageCompressor.compressImage(imgInput, normalizedOptions);
+        }
 
         checkAbort(signal);
 
@@ -247,13 +556,23 @@ export class CompressFilesUseCase {
         items.push({
           originalName: doc.name,
           artifact,
-          stats: calculateCompressionStats(origSize, compSize),
+          stats: calculateCompressionStats(origSize, compSize, targetBytes),
           width: out.width,
           height: out.height,
         });
       }
 
-      const totalStats = calculateCompressionStats(totalOriginal, totalCompressed);
+      const totalStats =
+        hasTarget && targetBytes !== undefined
+          ? {
+              ...calculateCompressionStats(
+                totalOriginal,
+                totalCompressed,
+                targetBytes * items.length
+              ),
+              targetSizeMet: items.every((entry) => entry.stats.targetSizeMet === true),
+            }
+          : calculateCompressionStats(totalOriginal, totalCompressed);
       const individualArtifacts = items.map((entry) => entry.artifact);
 
       let primaryArtifact: OutputArtifact;

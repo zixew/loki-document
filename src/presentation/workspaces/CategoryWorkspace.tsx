@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { ToolIcon } from '../components/ToolIcons';
 import { ToolMenuCard } from '../components/ToolMenuCard';
-import { getCategoryById, getToolsByCategory } from '../data/toolCatalog';
+import {
+  getCategoryById,
+  getCategoryCopy,
+  getToolCopy,
+  getToolsByCategory,
+} from '../data/toolCatalog';
+import { useI18n } from '../i18n/I18nContext';
 import type { CategoryId, RoutePath } from '../routing/routes';
 
 interface CategoryWorkspaceProps {
@@ -15,8 +21,10 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
   motionPaused,
   onNavigate,
 }) => {
+  const { t, fmt } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const category = getCategoryById(categoryId);
+  const categoryCopy = getCategoryCopy(category.id, t);
   const categoryTools = useMemo(
     () => getToolsByCategory(categoryId),
     [categoryId]
@@ -29,10 +37,11 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
     }
     const q = trimmedQuery.toLowerCase();
     return categoryTools.filter((tool) => {
-      const haystack = `${tool.title} ${tool.description} ${tool.keywords.join(' ')}`.toLowerCase();
+      const copy = getToolCopy(tool.id, t);
+      const haystack = `${copy.title} ${copy.description} ${copy.keywords.join(' ')}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [categoryTools, trimmedQuery]);
+  }, [categoryTools, trimmedQuery, t]);
 
   const handleBackClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (
@@ -51,7 +60,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
   return (
     <section
       id={`panel-category-${category.id}`}
-      aria-label={`Kategori ${category.title}`}
+      aria-label={fmt(t.categoryPage.sectionAria, { category: categoryCopy.title })}
       className="workspace-panel category-workspace"
     >
       <header className="tool-page-header tool-page-header--split">
@@ -61,7 +70,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
             className="icon-btn tool-page-back"
             onClick={handleBackClick}
           >
-            &larr; Semua Kategori
+            &larr; {t.common.backToAllCategories}
           </a>
           <div className="tool-page-title-row">
             <div
@@ -71,8 +80,11 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
             </div>
             <div>
               <div className="category-header-heading">
-                <h1 className="workspace-title">{category.title}</h1>
-                <div className="category-ext-badges" aria-label="Ekstensi berkas">
+                <h1 className="workspace-title">{categoryCopy.title}</h1>
+                <div
+                  className="category-ext-badges"
+                  aria-label={t.common.fileExtensionsAria}
+                >
                   {category.extensions.map((ext) => (
                     <span key={ext} className="ext-badge">
                       {ext}
@@ -80,14 +92,14 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
                   ))}
                 </div>
               </div>
-              <p className="workspace-desc">{category.description}</p>
+              <p className="workspace-desc">{categoryCopy.description}</p>
             </div>
           </div>
         </div>
 
         <div className="category-search-wrap">
           <label htmlFor={`category-search-${category.id}`} className="sr-only">
-            Cari alat di kategori {category.title}
+            {fmt(t.categoryPage.filterLabel, { category: categoryCopy.title })}
           </label>
           <svg
             className="dashboard-search-icon"
@@ -107,7 +119,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
             id={`category-search-${category.id}`}
             type="search"
             className="dashboard-centered-search"
-            placeholder="Filter alat di kategori ini..."
+            placeholder={t.categoryPage.filterPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -117,7 +129,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
               className="dashboard-search-clear"
               onClick={() => setSearchQuery('')}
             >
-              Hapus
+              {t.common.clear}
             </button>
           )}
         </div>
@@ -129,9 +141,12 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
           role="status"
           aria-live="polite"
         >
-          <h2 className="state-title">Alat tidak ditemukan</h2>
+          <h2 className="state-title">{t.categoryPage.emptyFilterTitle}</h2>
           <p className="control-help">
-            Tidak ada alat di kategori {category.title} yang cocok dengan &ldquo;{trimmedQuery}&rdquo;.
+            {fmt(t.categoryPage.emptyFilterDesc, {
+              category: categoryCopy.title,
+              query: trimmedQuery,
+            })}
           </p>
           <div className="state-actions">
             <button
@@ -139,7 +154,7 @@ export const CategoryWorkspace: React.FC<CategoryWorkspaceProps> = ({
               className="btn-primary"
               onClick={() => setSearchQuery('')}
             >
-              Reset Filter
+              {t.categoryPage.resetFilter}
             </button>
           </div>
         </div>

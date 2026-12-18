@@ -4,6 +4,11 @@ import type {
   PdfCompressionOptions,
 } from '../entities/Compression';
 import type {
+  OfficeCompressionEngineOutput,
+  OfficeCompressionOptions,
+  OfficeDocumentKind,
+} from '../entities/Compression';
+import type {
   ArchiveEntry,
   ImageExportFormat,
   ImageInputItem,
@@ -16,6 +21,20 @@ import type {
   StructuredPage,
   TextToPdfOptions,
 } from '../entities/Document';
+import type { DocumentInput } from '../entities/Document';
+import type {
+  AudioCompressOptions,
+  MediaEngineOutput,
+  MediaProbeResult,
+  MediaProgress,
+  NoMediaOptions,
+  VideoCompressOptions,
+  VideoConvertOptions,
+  VideoToAudioOptions,
+  VideoToGifOptions,
+  VideoTransformOptions,
+  VideoTrimOptions,
+} from '../entities/Media';
 import type {
   ExcelSheetData,
   ExcelToPdfOptions,
@@ -109,4 +128,74 @@ export interface IXlsxEngine {
 
 export interface IArchiveEngine {
   createZip(entries: ArchiveEntry[]): Promise<Uint8Array>;
+}
+
+export type MediaProgressCallback = (progress: MediaProgress) => void;
+
+export interface IMediaEngine {
+  compressVideo(
+    input: DocumentInput,
+    options: VideoCompressOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  convertVideo(
+    input: DocumentInput,
+    options: VideoConvertOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  trimVideo(
+    input: DocumentInput,
+    options: VideoTrimOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  videoToAudio(
+    input: DocumentInput,
+    options: VideoToAudioOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  videoToGif(
+    input: DocumentInput,
+    options: VideoToGifOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  muteVideo(
+    input: DocumentInput,
+    options: NoMediaOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  transformVideo(
+    input: DocumentInput,
+    options: VideoTransformOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  mergeVideos(
+    inputs: DocumentInput[],
+    options: NoMediaOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  compressAudio(
+    input: DocumentInput,
+    options: AudioCompressOptions,
+    onProgress?: MediaProgressCallback,
+    signal?: AbortSignal
+  ): Promise<MediaEngineOutput>;
+  probe(bytes: Uint8Array, name: string): Promise<MediaProbeResult>;
+}
+
+export interface IOfficeCompressor {
+  compressOoxml(
+    bytes: Uint8Array,
+    kind: OfficeDocumentKind,
+    options: OfficeCompressionOptions,
+    onProgress?: (progress0to1: number, message: string) => void,
+    signal?: AbortSignal
+  ): Promise<OfficeCompressionEngineOutput>;
 }

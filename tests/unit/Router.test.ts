@@ -41,6 +41,13 @@ describe('Client-Side Route Resolution', () => {
       title: 'Kategori Gambar | LokiDocument',
     });
 
+    expect(resolveRoute('/kategori/video')).toEqual({
+      path: '/kategori/video',
+      kind: 'category',
+      categoryId: 'video',
+      title: 'Kategori Video & Audio | LokiDocument',
+    });
+
     expect(resolveRoute('/kategori/youtube')).toEqual({
       path: '/kategori/youtube',
       kind: 'category',
@@ -129,6 +136,20 @@ describe('Client-Side Route Resolution', () => {
       title: 'Kompres Gambar | LokiDocument',
     });
 
+    expect(resolveRoute('/kompres-word')).toEqual({
+      path: '/kompres-word',
+      kind: 'compress',
+      mode: 'word',
+      title: 'Kompres Word (.docx) | LokiDocument',
+    });
+
+    expect(resolveRoute('/kompres-excel')).toEqual({
+      path: '/kompres-excel',
+      kind: 'compress',
+      mode: 'excel',
+      title: 'Kompres Excel (.xlsx) | LokiDocument',
+    });
+
     expect(resolveRoute('/youtube-to-mp3')).toEqual({
       path: '/youtube-to-mp3',
       kind: 'youtube',
@@ -199,13 +220,82 @@ describe('Client-Side Route Resolution', () => {
       title: 'Gabung Excel (.xlsx) | LokiDocument',
     });
 
+    expect(resolveRoute('/kompres-video')).toEqual({
+      path: '/kompres-video',
+      kind: 'video-tool',
+      mode: 'compress',
+      title: 'Kompres Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/konversi-video')).toEqual({
+      path: '/konversi-video',
+      kind: 'video-tool',
+      mode: 'convert',
+      title: 'Konversi Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/potong-video')).toEqual({
+      path: '/potong-video',
+      kind: 'video-tool',
+      mode: 'trim',
+      title: 'Potong Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/video-ke-audio')).toEqual({
+      path: '/video-ke-audio',
+      kind: 'video-tool',
+      mode: 'to-audio',
+      title: 'Video ke Audio | LokiDocument',
+    });
+
+    expect(resolveRoute('/video-ke-gif')).toEqual({
+      path: '/video-ke-gif',
+      kind: 'video-tool',
+      mode: 'to-gif',
+      title: 'Video ke GIF | LokiDocument',
+    });
+
+    expect(resolveRoute('/bisukan-video')).toEqual({
+      path: '/bisukan-video',
+      kind: 'video-tool',
+      mode: 'mute',
+      title: 'Bisukan Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/ubah-video')).toEqual({
+      path: '/ubah-video',
+      kind: 'video-tool',
+      mode: 'transform',
+      title: 'Putar, Balik & Kecepatan Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/gabung-video')).toEqual({
+      path: '/gabung-video',
+      kind: 'video-tool',
+      mode: 'merge',
+      title: 'Gabung Video | LokiDocument',
+    });
+
+    expect(resolveRoute('/kompres-audio')).toEqual({
+      path: '/kompres-audio',
+      kind: 'video-tool',
+      mode: 'compress-audio',
+      title: 'Kompres Audio | LokiDocument',
+    });
+
+    expect(resolveRoute('/privasi')).toEqual({
+      path: '/privasi',
+      kind: 'privacy',
+      title: 'Privasi & Keamanan Data | LokiDocument',
+    });
+
     expect(resolveRoute('/bantuan')).toEqual({
       path: '/bantuan',
       kind: 'support',
       title: 'Pusat Bantuan | LokiDocument',
     });
 
-    expect(ROUTES).toHaveLength(29);
+    expect(ROUTES).toHaveLength(42);
   });
 
   it('normalizes trailing slashes, uppercase paths, and query/hash fragments', () => {

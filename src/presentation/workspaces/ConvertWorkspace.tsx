@@ -17,10 +17,13 @@ import type {
 } from '@/domain/entities/Document';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
+import { fmt, useI18n } from '../i18n/I18nContext';
 import { GeneralLoader, type GeneralLoaderStep } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D, type StageMode } from '../components/Stage3D';
 import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactBundleUrls } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
 import {
   formatBytes,
   getFileExtension,
@@ -31,22 +34,16 @@ interface ConvertWorkspaceProps {
   format: ConversionFormat;
   motionPaused: boolean;
   onBackHome?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 interface ConvertToolConfig {
-  title: string;
-  heading: string;
-  subtitle: string;
   ext: string;
-  tag: string;
   tintKey: 'word' | 'excel' | 'png' | 'jpg' | 'webp' | 'pdf' | 'text';
   accept: string;
   allowMultiple: boolean;
   acceptedExts: ReadonlySet<string>;
   acceptedMimePrefixes: readonly string[];
-  dropTitle: string;
-  dropHint: string;
-  unsupportedHint: string;
   supportsSamplePdf: boolean;
 }
 
@@ -56,120 +53,61 @@ const TEXT_EXTS = new Set(['docx', 'rtf', 'txt', 'md']);
 
 const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
   'pdf-to-docx': {
-    title: 'PDF ke Word',
-    heading: 'Konverter PDF ke Word',
-    subtitle:
-      'Ubah berkas PDF dan dokumen hasil pindai OCR menjadi berkas Word (.docx) yang siap disunting secara lokal.',
     ext: '.docx',
-    tag: 'PDF -> DOCX',
     tintKey: 'word',
     accept: '.pdf,application/pdf',
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    dropTitle: 'Pilih Berkas PDF',
-    dropHint:
-      'Unggah dokumen PDF untuk dikonversi ke Word (.docx) dengan dukungan OCR lokal.',
-    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
     supportsSamplePdf: true,
   },
   'pdf-to-xlsx': {
-    title: 'PDF ke Excel',
-    heading: 'Konverter PDF ke Excel',
-    subtitle:
-      'Ekstrak tabel dan kolom angka dari PDF atau dokumen hasil pindai OCR ke lembar kerja Excel (.xlsx).',
     ext: '.xlsx',
-    tag: 'PDF -> XLSX',
     tintKey: 'excel',
     accept: '.pdf,application/pdf',
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    dropTitle: 'Pilih Berkas PDF',
-    dropHint:
-      'Unggah berkas PDF untuk mengekstrak struktur tabel ke Excel (.xlsx) secara lokal.',
-    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
     supportsSamplePdf: true,
   },
   'pdf-to-png': {
-    title: 'PDF ke PNG',
-    heading: 'Konverter PDF ke PNG',
-    subtitle:
-      'Render setiap halaman PDF menjadi gambar PNG tajam pada resolusi 72, 150, atau 300 DPI.',
     ext: '.png / .zip',
-    tag: 'PDF -> PNG',
     tintKey: 'png',
     accept: '.pdf,application/pdf',
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    dropTitle: 'Pilih Berkas PDF',
-    dropHint:
-      'Unggah berkas PDF untuk merender halaman menjadi gambar PNG atau arsip ZIP.',
-    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
     supportsSamplePdf: true,
   },
   'pdf-to-jpg': {
-    title: 'PDF ke JPG',
-    heading: 'Konverter PDF ke JPG',
-    subtitle:
-      'Ekspor halaman PDF menjadi gambar JPG dengan pengaturan resolusi DPI dan tingkat kompresi.',
     ext: '.jpg / .zip',
-    tag: 'PDF -> JPG',
     tintKey: 'jpg',
     accept: '.pdf,application/pdf',
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    dropTitle: 'Pilih Berkas PDF',
-    dropHint:
-      'Unggah berkas PDF untuk diekspor menjadi gambar JPG atau arsip ZIP secara lokal.',
-    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
     supportsSamplePdf: true,
   },
   'pdf-to-webp': {
-    title: 'PDF ke WebP',
-    heading: 'Konverter PDF ke WebP',
-    subtitle:
-      'Konversi halaman PDF menjadi gambar WebP ringan untuk distribusi web dengan kualitas terukur.',
     ext: '.webp / .zip',
-    tag: 'PDF -> WEBP',
     tintKey: 'webp',
     accept: '.pdf,application/pdf',
     allowMultiple: false,
     acceptedExts: PDF_EXTS,
     acceptedMimePrefixes: ['application/pdf'],
-    dropTitle: 'Pilih Berkas PDF',
-    dropHint:
-      'Unggah berkas PDF untuk diekspor menjadi gambar WebP atau arsip ZIP secara lokal.',
-    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
     supportsSamplePdf: true,
   },
   'images-to-pdf': {
-    title: 'Gambar ke PDF',
-    heading: 'Konverter Gambar ke PDF',
-    subtitle:
-      'Susun satu atau beberapa foto PNG, JPG, dan WebP menjadi berkas PDF dengan ukuran kertas, orientasi, dan margin.',
     ext: '.pdf',
-    tag: 'IMG -> PDF',
     tintKey: 'pdf',
     accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
     allowMultiple: true,
     acceptedExts: IMAGE_EXTS,
     acceptedMimePrefixes: ['image/png', 'image/jpeg', 'image/webp'],
-    dropTitle: 'Pilih Berkas Gambar',
-    dropHint:
-      'Pilih satu atau lebih gambar PNG, JPG, atau WebP untuk disusun menjadi satu dokumen PDF.',
-    unsupportedHint: 'Gunakan berkas gambar PNG, JPG, JPEG, atau WebP.',
     supportsSamplePdf: false,
   },
   'text-to-pdf': {
-    title: 'Word / RTF / TXT ke PDF',
-    heading: 'Konverter Word / RTF / TXT ke PDF',
-    subtitle:
-      'Tata ulang dokumen Word (.docx), RTF, TXT, atau Markdown (.md) menjadi berkas PDF A4 atau US Letter.',
     ext: '.pdf',
-    tag: 'TEKS -> PDF',
     tintKey: 'text',
     accept:
       '.docx,.rtf,.txt,.md,text/plain,text/markdown,application/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -181,22 +119,36 @@ const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
       'application/rtf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     ],
-    dropTitle: 'Pilih Dokumen Word atau Teks',
-    dropHint:
-      'Unggah berkas .docx, .rtf, .txt, atau .md untuk ditata menjadi berkas PDF secara lokal.',
-    unsupportedHint: 'Gunakan berkas .docx, .rtf, .txt, atau .md.',
     supportsSamplePdf: false,
   },
 };
 
-const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string; label: string }> = [
-  { id: 'reading', num: '01', label: 'Baca' },
-  { id: 'ocr', num: '02', label: 'Pindai OCR' },
-  { id: 'transforming', num: '03', label: 'Transformasi' },
-  { id: 'exporting', num: '04', label: 'Ekspor' },
+const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string }> = [
+  { id: 'reading', num: '01' },
+  { id: 'ocr', num: '02' },
+  { id: 'transforming', num: '03' },
+  { id: 'exporting', num: '04' },
 ];
 
-function isFileSupportedForTool(file: File, config: ConvertToolConfig): boolean {
+const PAPER_LABELS = {
+  a4: 'A4',
+  letter: 'US Letter',
+} as const;
+
+const OCR_LANGUAGE_LABELS = {
+  'ind+eng': 'ID + EN',
+  ind: 'ID',
+  eng: 'EN',
+} as const;
+
+const DEFAULT_STAGE_META = 'A4';
+const FONT_SIZE_UNIT = 'pt';
+const DPI_UNIT = 'DPI';
+
+function isFileSupportedForTool(
+  file: File,
+  config: Pick<ConvertToolConfig, 'acceptedExts' | 'acceptedMimePrefixes'>
+): boolean {
   const ext = getFileExtension(file.name);
   if (config.acceptedExts.has(ext)) {
     return true;
@@ -208,8 +160,11 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   format,
   motionPaused,
   onBackHome,
+  onNavigate,
 }) => {
-  const toolConfig = CONVERT_TOOL_CONFIG[format];
+  const { t } = useI18n();
+  const tc = t.convert;
+  const toolConfig = { ...CONVERT_TOOL_CONFIG[format], ...tc.tools[format] };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
@@ -237,12 +192,21 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     message: '',
   });
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [dataClearedNotice, setDataClearedNotice] = useState(false);
   const {
     result,
     urls: downloadUrls,
     setBundle: setOutputBundle,
     clear: clearOutput,
   } = useArtifactBundleUrls<ConversionResult>();
+
+  const { purgeNow } = usePurgeableSession(() => {
+    abortControllerRef.current?.abort();
+    clearOutput();
+    setErrorMessage('');
+    setInputs([]);
+    setPhase('empty');
+  });
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -263,7 +227,10 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     const unsupported = arr.filter((f) => !isFileSupportedForTool(f, toolConfig));
     if (unsupported.length > 0) {
       setErrorMessage(
-        `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. ${toolConfig.unsupportedHint}`
+        fmt(t.common.formatNotSupported, {
+          names: unsupported.map((f) => f.name).join(', '),
+          hint: toolConfig.unsupportedHint,
+        })
       );
       setPhase('error');
       return;
@@ -271,6 +238,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
 
     setPhase('loading');
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearOutput();
 
     try {
@@ -279,7 +247,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
       setPhase('ready');
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membaca berkas dari perangkat.'
+        err instanceof Error ? err.message : t.common.readFileFailed
       );
       setPhase('error');
     }
@@ -291,6 +259,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     }
     setPhase('loading');
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearOutput();
 
     try {
@@ -299,7 +268,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
       setPhase('ready');
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas PDF contoh.'
+        err instanceof Error ? err.message : t.common.createSampleFailed
       );
       setPhase('error');
     }
@@ -320,7 +289,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     setProgress({
       stage: 'reading',
       percent: 5,
-      message: 'Menyiapkan mesin konversi lokal...',
+      message: tc.preparingEngine,
     });
 
     try {
@@ -357,6 +326,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
       }
 
       setOutputBundle(convResult);
+      setInputs([]);
       setPhase('complete');
     } catch (err) {
       if (!isMountedRef.current) {
@@ -370,7 +340,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
         setPhase('error');
       } else {
         setErrorMessage(
-          err instanceof Error ? err.message : 'Konversi gagal dijalankan.'
+          err instanceof Error ? err.message : tc.convertFailed
         );
         setPhase('error');
       }
@@ -386,11 +356,13 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   };
 
   const handleReset = () => {
-    abortControllerRef.current?.abort();
-    clearOutput();
-    setErrorMessage('');
-    setInputs([]);
-    setPhase('empty');
+    setDataClearedNotice(false);
+    purgeNow();
+  };
+
+  const handlePurgeNow = () => {
+    purgeNow();
+    setDataClearedNotice(true);
   };
 
   const totalInputBytes = useMemo(
@@ -432,7 +404,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   const loaderSteps: GeneralLoaderStep[] = PIPELINE_STEPS.map((step, idx) => ({
     id: step.id,
     num: step.num,
-    label: step.label,
+    label: tc.steps[step.id as keyof typeof tc.steps],
     state:
       idx < stageOrderIndex
         ? 'done'
@@ -459,7 +431,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
             className="btn-ghost tool-page-back"
             onClick={onBackHome}
           >
-            &larr; Semua Alat
+            &larr; {t.common.backToAllTools}
           </button>
         )}
         <div className="tool-page-title-row">
@@ -491,11 +463,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
         }}
       />
 
+      {phase !== 'complete' && (
+        <PrivacyNotice variant="local" onNavigate={onNavigate} />
+      )}
+
       {phase === 'converting' && (
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={`Memproses ${toolConfig.title}`}
+            title={fmt(tc.processingTitle, { title: toolConfig.title })}
             subtitle={progress.message}
             percent={progress.percent}
             steps={loaderSteps}
@@ -516,22 +492,22 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan konversi"
-                title="Kembali ke pengaturan"
-                onClick={() => setPhase('ready')}
+                aria-label={tc.backToSettingsAria}
+                title={t.common.backToSettings}
+                onClick={handleReset}
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">Selesai</span>
+              <span className="workflow-result-badge">{t.common.done}</span>
             </div>
 
             <div className="workflow-result-body">
-              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <h2 className="workflow-result-title">{t.common.documentReadyToDownload}</h2>
               <p className="workflow-result-summary">
                 <strong>{result.primaryArtifact.fileName}</strong> ({result.primaryArtifact.pageCount}{' '}
-                halaman | {formatBytes(result.primaryArtifact.sizeBytes)})
+                {t.common.pages} | {formatBytes(result.primaryArtifact.sizeBytes)})
                 {result.usedOcrPages.length > 0
-                  ? ` | OCR halaman ${result.usedOcrPages.join(', ')}`
+                  ? ` | ${fmt(tc.ocrPagesSummary, { pages: result.usedOcrPages.join(', ') })}`
                   : ''}
               </p>
 
@@ -541,7 +517,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   download={result.primaryArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {result.primaryArtifact.fileName}
+                  {fmt(t.common.downloadFile, { name: result.primaryArtifact.fileName })}
                 </a>
               </div>
 
@@ -551,7 +527,14 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleReset}
                 >
-                  Konversi Berkas Lain
+                  {tc.convertAnother}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 {onBackHome && (
                   <button
@@ -559,10 +542,12 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     className="btn-ghost"
                     onClick={onBackHome}
                   >
-                    Kembali ke Beranda
+                    {t.common.backToHome}
                   </button>
                 )}
               </div>
+
+              <PrivacyNotice variant="done" onNavigate={onNavigate} />
             </div>
 
             {result.individualArtifacts.length > 1 && (
@@ -580,7 +565,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       download={art.fileName}
                       className="btn-secondary download-link"
                     >
-                      Unduh
+                      {t.common.download}
                     </a>
                   </div>
                 ))}
@@ -603,10 +588,10 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
           <Stage3D
             mode={stageMode}
             formatTag={toolConfig.tag}
-            title="Belum ada berkas dimuat"
-            metaLeft="Siap"
-            metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
-            captionLeft="Tarik berkas ke panggung atau pilih dari perangkat"
+            title={tc.noFileLoaded}
+            metaLeft={t.common.ready}
+            metaRight={showDpiControl ? `${dpi} ${DPI_UNIT}` : DEFAULT_STAGE_META}
+            captionLeft={t.common.dropOrPickFile}
             captionRight={toolConfig.ext.toUpperCase()}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
@@ -627,8 +612,8 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
           {phase === 'loading' ? (
             <GeneralLoader
               variant="panel"
-              title="Memuat Berkas Dokumen"
-              subtitle="Membaca data biner dan menyiapkan ruang kerja konversi lokal..."
+              title={tc.loadingTitle}
+              subtitle={tc.loadingSubtitle}
               motionPaused={motionPaused}
             />
           ) : (
@@ -657,7 +642,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   className="btn-primary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Pilih Berkas
+                  {t.common.chooseFile}
                 </button>
                 {toolConfig.supportsSamplePdf && (
                   <button
@@ -665,10 +650,16 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     className="btn-secondary"
                     onClick={() => void handleCreateSamplePdf()}
                   >
-                    Buat PDF Contoh Nyata
+                    {t.common.createSamplePdf}
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {dataClearedNotice && phase === 'empty' && (
+            <div className="state-panel" role="status" aria-live="polite">
+              <p className="control-help">{t.privacy.dataClearedNotice}</p>
             </div>
           )}
 
@@ -679,7 +670,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               aria-live="assertive"
             >
               <div className="state-heading-row">
-                <h3 className="state-title">Berkas Tidak Dapat Dimuat</h3>
+                <h3 className="state-title">{t.common.fileCannotLoad}</h3>
               </div>
               <p className="control-help">{errorMessage}</p>
             </div>
@@ -696,11 +687,11 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               title={
                 inputs.length === 1
                   ? inputs[0].name
-                  : `${inputs.length} berkas siap diproses`
+                  : fmt(tc.stageFilesReady, { count: inputs.length })
               }
               metaLeft={formatBytes(totalInputBytes)}
-              metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
-              captionLeft="Tarik berkas lain untuk mengganti masukan"
+              metaRight={showDpiControl ? `${dpi} ${DPI_UNIT}` : DEFAULT_STAGE_META}
+              captionLeft={t.common.dropAnotherToReplace}
               captionRight={toolConfig.ext.toUpperCase()}
               motionPaused={motionPaused}
               isDragOver={isDragOver}
@@ -723,10 +714,10 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 <span className="active-file-name">
                   {inputs.length === 1
                     ? inputs[0].name
-                    : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
+                    : `${inputs[0].name} (${fmt(t.common.moreFiles, { count: inputs.length - 1 })})`}
                 </span>
                 <span className="active-file-specs">
-                  {inputs.length} berkas | {formatBytes(totalInputBytes)}
+                  {inputs.length} {t.common.files} | {formatBytes(totalInputBytes)}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -735,14 +726,14 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Ganti Berkas
+                  {t.common.replaceFile}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={handleReset}
                 >
-                  Bersihkan
+                  {t.common.clearAll}
                 </button>
               </div>
             </div>
@@ -754,7 +745,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 aria-live="assertive"
               >
                 <div className="state-heading-row">
-                  <h3 className="state-title">Konversi Gagal</h3>
+                  <h3 className="state-title">{tc.convertFailed}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
                 <div className="state-actions">
@@ -763,16 +754,16 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                     className="btn-secondary"
                     onClick={() => setPhase('ready')}
                   >
-                    Coba Lagi
+                    {t.common.retry}
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          <aside className="surface-pane controls-pane" aria-label="Pengaturan konversi">
+          <aside className="surface-pane controls-pane" aria-label={tc.controlsAria}>
             <div className="control-group">
-              <span className="control-label">Alat Aktif</span>
+              <span className="control-label">{t.common.activeTool}</span>
               <div className="workflow-upload-pill">
                 <ToolIcon id={format} className="workflow-upload-icon" />
                 <span>{toolConfig.title}</span>
@@ -784,15 +775,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <>
                 <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Mode Tata Letak Word</span>
-                  <div className="segmented" role="group" aria-label="Mode tata letak Word">
+                  <span className="control-label">{tc.docxLayout.label}</span>
+                  <div className="segmented" role="group" aria-label={tc.docxLayout.aria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={docxLayoutMode === 'structured'}
                       onClick={() => setDocxLayoutMode('structured')}
                     >
-                      Tata Letak &amp; Tabel
+                      {tc.docxLayout.structured}
                     </button>
                     <button
                       type="button"
@@ -805,13 +796,13 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         }
                       }}
                     >
-                      Identik Visual
+                      {tc.docxLayout.exactVisual}
                     </button>
                   </div>
                   <p className="control-help">
                     {docxLayoutMode === 'structured'
-                      ? 'Merekonstruksi tabel, kolom angka, judul, dan paragraf agar dapat disunting penuh di Word.'
-                      : 'Menyematkan render halaman beresolusi tinggi agar tampilan Word identik dengan PDF asli.'}
+                      ? tc.docxLayout.structuredHelp
+                      : tc.docxLayout.exactVisualHelp}
                   </p>
                 </div>
               </>
@@ -821,8 +812,8 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <>
                 <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Resolusi Render (DPI)</span>
-                  <div className="segmented" role="group" aria-label="Pilihan DPI">
+                  <span className="control-label">{tc.dpi.label}</span>
+                  <div className="segmented" role="group" aria-label={tc.dpi.aria}>
                     {!isDocxVisualReplica && (
                       <button
                         type="button"
@@ -830,7 +821,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         aria-pressed={dpi === 72}
                         onClick={() => setDpi(72)}
                       >
-                        72 DPI Web
+                        {tc.dpi.web72}
                       </button>
                     )}
                     <button
@@ -839,7 +830,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={dpi === 150}
                       onClick={() => setDpi(150)}
                     >
-                      150 DPI Layar
+                      {tc.dpi.screen150}
                     </button>
                     <button
                       type="button"
@@ -847,12 +838,11 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={dpi === 300}
                       onClick={() => setDpi(300)}
                     >
-                      300 DPI Cetak
+                      {tc.dpi.print300}
                     </button>
                   </div>
                   <p className="control-help">
-                    Resolusi lebih tinggi menghasilkan teks pindaian dan gambar halaman
-                    yang lebih tajam.
+                    {tc.dpi.help}
                   </p>
                 </div>
               </>
@@ -862,15 +852,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <>
                 <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Kualitas Kompresi Gambar</span>
-                  <div className="segmented" role="group" aria-label="Kualitas gambar">
+                  <span className="control-label">{tc.imageQuality.label}</span>
+                  <div className="segmented" role="group" aria-label={tc.imageQuality.aria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={imageQuality === 0.6}
                       onClick={() => setImageQuality(0.6)}
                     >
-                      Standar 60%
+                      {tc.imageQuality.standard60}
                     </button>
                     <button
                       type="button"
@@ -878,7 +868,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imageQuality === 0.82}
                       onClick={() => setImageQuality(0.82)}
                     >
-                      Tinggi 82%
+                      {tc.imageQuality.high82}
                     </button>
                     <button
                       type="button"
@@ -886,7 +876,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imageQuality === 0.95}
                       onClick={() => setImageQuality(0.95)}
                     >
-                      Maksimal 95%
+                      {tc.imageQuality.max95}
                     </button>
                   </div>
                 </div>
@@ -897,15 +887,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <>
                 <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Ukuran Halaman</span>
-                  <div className="segmented" role="group" aria-label="Ukuran halaman PDF">
+                  <span className="control-label">{tc.imagePdf.pageSizeLabel}</span>
+                  <div className="segmented" role="group" aria-label={tc.imagePdf.pageSizeAria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={imgPageSize === 'a4'}
                       onClick={() => setImgPageSize('a4')}
                     >
-                      A4
+                      {PAPER_LABELS.a4}
                     </button>
                     <button
                       type="button"
@@ -913,7 +903,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imgPageSize === 'letter'}
                       onClick={() => setImgPageSize('letter')}
                     >
-                      US Letter
+                      {PAPER_LABELS.letter}
                     </button>
                     <button
                       type="button"
@@ -921,22 +911,22 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imgPageSize === 'fit'}
                       onClick={() => setImgPageSize('fit')}
                     >
-                      Sesuai Gambar
+                      {tc.imagePdf.fitImage}
                     </button>
                   </div>
                 </div>
 
                 {imgPageSize !== 'fit' && (
                   <div className="control-group">
-                    <span className="control-label">Orientasi Kertas</span>
-                    <div className="segmented" role="group" aria-label="Orientasi kertas">
+                    <span className="control-label">{tc.imagePdf.orientationLabel}</span>
+                    <div className="segmented" role="group" aria-label={tc.imagePdf.orientationAria}>
                       <button
                         type="button"
                         className="segmented-btn"
                         aria-pressed={imgOrientation === 'portrait'}
                         onClick={() => setImgOrientation('portrait')}
                       >
-                        Potret
+                        {t.common.portrait}
                       </button>
                       <button
                         type="button"
@@ -944,22 +934,22 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         aria-pressed={imgOrientation === 'landscape'}
                         onClick={() => setImgOrientation('landscape')}
                       >
-                        Lanskap
+                        {t.common.landscape}
                       </button>
                     </div>
                   </div>
                 )}
 
                 <div className="control-group">
-                  <span className="control-label">Margin Halaman</span>
-                  <div className="segmented" role="group" aria-label="Margin halaman gambar">
+                  <span className="control-label">{tc.imagePdf.marginLabel}</span>
+                  <div className="segmented" role="group" aria-label={tc.imagePdf.marginAria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={imgMargin === 'none'}
                       onClick={() => setImgMargin('none')}
                     >
-                      Tanpa
+                      {t.common.marginNone}
                     </button>
                     <button
                       type="button"
@@ -967,7 +957,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imgMargin === 'small'}
                       onClick={() => setImgMargin('small')}
                     >
-                      Kecil
+                      {t.common.marginSmall}
                     </button>
                     <button
                       type="button"
@@ -975,7 +965,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={imgMargin === 'large'}
                       onClick={() => setImgMargin('large')}
                     >
-                      Besar
+                      {t.common.marginLarge}
                     </button>
                   </div>
                 </div>
@@ -986,15 +976,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <>
                 <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Ukuran Kertas</span>
-                  <div className="segmented" role="group" aria-label="Ukuran kertas teks">
+                  <span className="control-label">{tc.textPdf.pageSizeLabel}</span>
+                  <div className="segmented" role="group" aria-label={tc.textPdf.pageSizeAria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={textPageSize === 'a4'}
                       onClick={() => setTextPageSize('a4')}
                     >
-                      A4
+                      {PAPER_LABELS.a4}
                     </button>
                     <button
                       type="button"
@@ -1002,21 +992,21 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={textPageSize === 'letter'}
                       onClick={() => setTextPageSize('letter')}
                     >
-                      US Letter
+                      {PAPER_LABELS.letter}
                     </button>
                   </div>
                 </div>
 
                 <div className="control-group">
-                  <span className="control-label">Margin Dokumen</span>
-                  <div className="segmented" role="group" aria-label="Margin dokumen teks">
+                  <span className="control-label">{tc.textPdf.marginLabel}</span>
+                  <div className="segmented" role="group" aria-label={tc.textPdf.marginAria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={textMargin === 'none'}
                       onClick={() => setTextMargin('none')}
                     >
-                      Tanpa
+                      {t.common.marginNone}
                     </button>
                     <button
                       type="button"
@@ -1024,7 +1014,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={textMargin === 'small'}
                       onClick={() => setTextMargin('small')}
                     >
-                      Kecil
+                      {t.common.marginSmall}
                     </button>
                     <button
                       type="button"
@@ -1032,14 +1022,14 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={textMargin === 'large'}
                       onClick={() => setTextMargin('large')}
                     >
-                      Besar
+                      {t.common.marginLarge}
                     </button>
                   </div>
                 </div>
 
                 <div className="control-group">
-                  <span className="control-label">Ukuran Huruf Isi</span>
-                  <div className="segmented" role="group" aria-label="Ukuran huruf isi">
+                  <span className="control-label">{tc.textPdf.fontSizeLabel}</span>
+                  <div className="segmented" role="group" aria-label={tc.textPdf.fontSizeAria}>
                     {([10, 11, 12, 14] as TextFontSizeOption[]).map((sz) => (
                       <button
                         key={sz}
@@ -1048,7 +1038,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                         aria-pressed={textFontSize === sz}
                         onClick={() => setTextFontSize(sz)}
                       >
-                        {sz} pt
+                        {sz} {FONT_SIZE_UNIT}
                       </button>
                     ))}
                   </div>
@@ -1063,18 +1053,18 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                   className={`ocr-section${ocrMode !== 'off' ? ' is-highlighted' : ''}`}
                 >
                   <div className="ocr-header">
-                    <span className="control-label">Pengenalan Teks OCR</span>
-                    <span className="ocr-badge">Tesseract Lokal</span>
+                    <span className="control-label">{tc.ocr.label}</span>
+                    <span className="ocr-badge">{tc.ocr.badge}</span>
                   </div>
 
-                  <div className="segmented" role="group" aria-label="Mode OCR">
+                  <div className="segmented" role="group" aria-label={tc.ocr.modeAria}>
                     <button
                       type="button"
                       className="segmented-btn"
                       aria-pressed={ocrMode === 'off'}
                       onClick={() => setOcrMode('off')}
                     >
-                      Mati
+                      {tc.ocr.off}
                     </button>
                     <button
                       type="button"
@@ -1082,7 +1072,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={ocrMode === 'auto'}
                       onClick={() => setOcrMode('auto')}
                     >
-                      Otomatis
+                      {tc.ocr.auto}
                     </button>
                     <button
                       type="button"
@@ -1090,21 +1080,21 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                       aria-pressed={ocrMode === 'force'}
                       onClick={() => setOcrMode('force')}
                     >
-                      Paksa OCR
+                      {tc.ocr.force}
                     </button>
                   </div>
 
                   {ocrMode !== 'off' && (
                     <div className="control-group">
-                      <span className="control-label">Bahasa OCR</span>
-                      <div className="segmented" role="group" aria-label="Bahasa OCR">
+                      <span className="control-label">{tc.ocr.langLabel}</span>
+                      <div className="segmented" role="group" aria-label={tc.ocr.langAria}>
                         <button
                           type="button"
                           className="segmented-btn"
                           aria-pressed={ocrLanguage === 'ind+eng'}
                           onClick={() => setOcrLanguage('ind+eng')}
                         >
-                          ID + EN
+                          {OCR_LANGUAGE_LABELS['ind+eng']}
                         </button>
                         <button
                           type="button"
@@ -1112,7 +1102,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                           aria-pressed={ocrLanguage === 'ind'}
                           onClick={() => setOcrLanguage('ind')}
                         >
-                          ID
+                          {OCR_LANGUAGE_LABELS.ind}
                         </button>
                         <button
                           type="button"
@@ -1120,15 +1110,14 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                           aria-pressed={ocrLanguage === 'eng'}
                           onClick={() => setOcrLanguage('eng')}
                         >
-                          EN
+                          {OCR_LANGUAGE_LABELS.eng}
                         </button>
                       </div>
                     </div>
                   )}
 
                   <p className="control-help">
-                    Mode Otomatis menjalankan OCR hanya pada halaman PDF tanpa lapisan
-                    teks tertanam (hasil pindai).
+                    {tc.ocr.help}
                   </p>
                 </div>
               </>
@@ -1143,7 +1132,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 disabled={inputs.length === 0}
                 onClick={() => void handleStartConversion()}
               >
-                Mulai Konversi
+                {tc.startButton}
               </button>
             </div>
           </aside>

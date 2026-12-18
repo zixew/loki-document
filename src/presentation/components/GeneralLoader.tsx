@@ -1,4 +1,5 @@
 import React from 'react';
+import { useI18n } from '../i18n/I18nContext';
 
 export interface GeneralLoaderStep {
   id: string;
@@ -26,6 +27,7 @@ export const GeneralLoader: React.FC<GeneralLoaderProps> = ({
   onCancel,
   motionPaused = false,
 }) => {
+  const { t } = useI18n();
   const isDeterminate = typeof percent === 'number' && Number.isFinite(percent);
   const clampedPercent = isDeterminate
     ? Math.max(0, Math.min(100, Math.round(percent)))
@@ -130,7 +132,7 @@ export const GeneralLoader: React.FC<GeneralLoaderProps> = ({
             className="btn-secondary"
             onClick={onCancel}
           >
-            Batalkan
+            {t.common.cancel}
           </button>
         </div>
       )}

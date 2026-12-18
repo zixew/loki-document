@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PDF_COMPRESSION_PRESETS,
   type CompressionStats,
-  type CompressionToolMode,
   type ImageBatchCompressionResult,
   type ImageCompressionFormat,
   type ImageCompressionOptions,
   type ImageResizePreset,
+  type OfficeCompressionOptions,
+  type OfficeCompressionResult,
+  type OfficeMaxImageWidth,
   type PdfCompressionDpi,
   type PdfCompressionEngineMode,
   type PdfCompressionOptions,
@@ -21,9 +23,13 @@ import type {
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader, type GeneralLoaderStep } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
 import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
+import { fmt, useI18n } from '../i18n/I18nContext';
+import type { CategoryRoutePath, CompressMode, RoutePath } from '../routing/routes';
 import {
   formatBytes,
   getFileExtension,
@@ -31,20 +37,50 @@ import {
 } from '../utils/fileHelpers';
 
 interface CompressWorkspaceProps {
-  mode: CompressionToolMode;
+  mode: CompressMode;
   motionPaused: boolean;
   onBackCategory: () => void;
+  onNavigate?: (path: RoutePath) => void;
 }
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp']);
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PDF_DPI_OPTIONS: readonly PdfCompressionDpi[] = [72, 96, 120, 150, 200, 300];
-
-const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string; label: string }> = [
-  { id: 'reading', num: '01', label: 'Baca' },
-  { id: 'transforming', num: '02', label: 'Kompresi' },
-  { id: 'exporting', num: '03', label: 'Kemas' },
+const OFFICE_WIDTH_OPTIONS: readonly OfficeMaxImageWidth[] = [
+  'original',
+  '2000',
+  '1600',
+  '1200',
+  '800',
 ];
+
+const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string }> = [
+  { id: 'reading', num: '01' },
+  { id: 'transforming', num: '02' },
+  { id: 'exporting', num: '03' },
+];
+
+const TECH_LABELS = {
+  dpi: 'DPI',
+  jpeg: 'JPEG',
+  grayscale: 'Grayscale',
+  px: 'px',
+  webp: 'WebP',
+  jpg: 'JPG',
+  png: 'PNG',
+  resize1920: '1920px',
+  resize1280: '1280px',
+  resize800: '800px',
+} as const;
+
+const SAMPLE_IMAGE_CAPTION = {
+  title: 'LokiDocument Sample Studio Photo',
+  detail: '1600 x 1000 px PNG',
+} as const;
 
 const FALLBACK_SAMPLE_PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -81,9 +117,9 @@ async function createSampleImageInput(): Promise<DocumentInput> {
 
       ctx.fillStyle = '#1b1815';
       ctx.font = 'bold 54px serif';
-      ctx.fillText('LokiDocument Sample Studio Photo', 88, 160);
+      ctx.fillText(SAMPLE_IMAGE_CAPTION.title, 88, 160);
       ctx.font = '28px sans-serif';
-      ctx.fillText('1600 x 1000 px PNG | Uji Kompresi Gambar Lokal', 88, 220);
+      ctx.fillText(SAMPLE_IMAGE_CAPTION.detail, 88, 220);
 
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((res) => resolve(res), 'image/png')
@@ -110,80 +146,139 @@ async function createSampleImageInput(): Promise<DocumentInput> {
   };
 }
 
-function isSupportedFile(file: File, mode: CompressionToolMode): boolean {
+function isSupportedFile(file: File, mode: CompressMode): boolean {
   const ext = getFileExtension(file.name);
   if (mode === 'pdf') {
     return ext === 'pdf' || file.type === 'application/pdf';
   }
-  return IMAGE_EXTS.has(ext) || IMAGE_MIMES.has(file.type);
+  if (mode === 'image') {
+    return IMAGE_EXTS.has(ext) || IMAGE_MIMES.has(file.type);
+  }
+  if (mode === 'word') {
+    return ext === 'docx' || file.type === DOCX_MIME;
+  }
+  return ext === 'xlsx' || file.type === XLSX_MIME;
 }
 
 interface ModeMeta {
   iconId: ToolIconId;
-  tintKey: 'pdf' | 'webp';
-  backHref: '/kategori/pdf' | '/kategori/gambar';
-  backLabel: string;
-  heading: string;
-  subtitle: string;
-  stageTag: string;
+  tintKey: 'pdf' | 'webp' | 'word' | 'excel';
+  backHref: CategoryRoutePath;
   extBadge: string;
   accept: string;
-  dropTitle: string;
-  dropHint: string;
-  sampleLabel: string;
-  loaderTitle: string;
 }
 
-const MODE_META: Record<CompressionToolMode, ModeMeta> = {
+const MODE_META: Record<CompressMode, ModeMeta> = {
   pdf: {
     iconId: 'compress-pdf',
     tintKey: 'pdf',
     backHref: '/kategori/pdf',
-    backLabel: 'Kategori PDF',
-    heading: 'Kompres PDF',
-    subtitle:
-      'Kecilkan ukuran berkas PDF secara lokal dengan pilihan optimasi struktur tanpa rasterisasi atau kompresi gambar, DPI, dan grayscale.',
-    stageTag: 'KOMPRES PDF',
     extBadge: '.pdf',
     accept: '.pdf,application/pdf',
-    dropTitle: 'Pilih Berkas PDF untuk Dikompresi',
-    dropHint:
-      'Unggah satu dokumen PDF untuk dikecilkan ukurannya langsung di peramban Anda.',
-    sampleLabel: 'Buat PDF Contoh Nyata',
-    loaderTitle: 'Mengompresi Dokumen PDF',
   },
   image: {
     iconId: 'compress-image',
     tintKey: 'webp',
     backHref: '/kategori/gambar',
-    backLabel: 'Kategori Gambar',
-    heading: 'Kompres Gambar',
-    subtitle:
-      'Kecilkan satu atau banyak gambar PNG, JPG, dan WebP sekaligus dengan kontrol format, kualitas, ubah ukuran piksel, serta penghapusan EXIF otomatis.',
-    stageTag: 'KOMPRES GAMBAR',
     extBadge: '.png / .jpg / .webp',
     accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
-    dropTitle: 'Pilih Berkas Gambar untuk Dikompresi',
-    dropHint:
-      'Unggah satu atau beberapa gambar PNG, JPG, atau WebP untuk dikompresi secara batch lokal.',
-    sampleLabel: 'Buat Gambar Contoh Nyata',
-    loaderTitle: 'Mengompresi Berkas Gambar',
+  },
+  word: {
+    iconId: 'compress-word',
+    tintKey: 'word',
+    backHref: '/kategori/word',
+    extBadge: '.docx',
+    accept: `.docx,${DOCX_MIME}`,
+  },
+  excel: {
+    iconId: 'compress-excel',
+    tintKey: 'excel',
+    backHref: '/kategori/excel',
+    extBadge: '.xlsx',
+    accept: `.xlsx,${XLSX_MIME}`,
   },
 };
-
-function renderSavingsSummary(stats: CompressionStats): string {
-  if (stats.alreadyOptimal) {
-    return 'Berkas sudah optimal (0% penghematan tambahan)';
-  }
-  return `Hemat ${formatBytes(stats.savedBytes)} (${stats.savedPercent}%)`;
-}
 
 export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
   mode,
   motionPaused,
   onBackCategory,
+  onNavigate,
 }) => {
-  const meta = MODE_META[mode];
+  const { t } = useI18n();
+  const tcc = t.compress.common;
+  const tts = t.compress.targetSize;
+  const toc = t.officeCompress;
+
+  const isOfficeMode = mode === 'word' || mode === 'excel';
+
+  const modeCopy = useMemo(() => {
+    if (mode === 'pdf') {
+      return {
+        backLabel: t.compress.pdf.backLabel,
+        heading: t.compress.pdf.heading,
+        subtitle: t.compress.pdf.subtitle,
+        stageTag: t.compress.pdf.stageTag,
+        dropTitle: t.compress.pdf.dropTitle,
+        dropHint: t.compress.pdf.dropHint,
+        sampleLabel: t.compress.pdf.sampleLabel,
+        loaderTitle: t.compress.pdf.loaderTitle,
+        noFileLoaded: t.compress.pdf.noFileLoaded,
+        unsupportedError: t.compress.pdf.unsupportedError,
+      };
+    }
+    if (mode === 'image') {
+      return {
+        backLabel: t.compress.image.backLabel,
+        heading: t.compress.image.heading,
+        subtitle: t.compress.image.subtitle,
+        stageTag: t.compress.image.stageTag,
+        dropTitle: t.compress.image.dropTitle,
+        dropHint: t.compress.image.dropHint,
+        sampleLabel: t.compress.image.sampleLabel,
+        loaderTitle: t.compress.image.loaderTitle,
+        noFileLoaded: t.compress.image.noFileLoaded,
+        unsupportedError: t.compress.image.unsupportedError,
+      };
+    }
+    if (mode === 'word') {
+      return {
+        backLabel: toc.backToWordLabel,
+        heading: toc.wordHeading,
+        subtitle: toc.wordSubtitle,
+        stageTag: toc.wordStageTag,
+        dropTitle: toc.wordDropTitle,
+        dropHint: toc.wordDropHint,
+        sampleLabel: t.common.createSampleWord,
+        loaderTitle: toc.loaderTitle,
+        noFileLoaded: t.convert.noFileLoaded,
+        unsupportedError: toc.wordUnsupportedError,
+      };
+    }
+    return {
+      backLabel: toc.backToExcelLabel,
+      heading: toc.excelHeading,
+      subtitle: toc.excelSubtitle,
+      stageTag: toc.excelStageTag,
+      dropTitle: toc.excelDropTitle,
+      dropHint: toc.excelDropHint,
+      sampleLabel: t.common.createSampleExcel,
+      loaderTitle: toc.loaderTitle,
+      noFileLoaded: t.convert.noFileLoaded,
+      unsupportedError: toc.excelUnsupportedError,
+    };
+  }, [mode, t, toc]);
+
+  const meta = { ...MODE_META[mode], ...modeCopy };
+
+  const renderSavingsSummary = (stats: CompressionStats): string =>
+    stats.alreadyOptimal
+      ? tcc.alreadyOptimalSummary
+      : fmt(tcc.savedSummary, {
+          bytes: formatBytes(stats.savedBytes),
+          percent: stats.savedPercent,
+        });
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef(true);
@@ -194,11 +289,17 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     'empty' | 'loading' | 'ready' | 'processing' | 'complete' | 'error'
   >('empty');
   const [errorMessage, setErrorMessage] = useState('');
+  const [purgedNotice, setPurgedNotice] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent>({
     stage: 'reading',
     percent: 0,
     message: '',
   });
+
+  // Target file size controls (all 4 modes)
+  const [targetEnabled, setTargetEnabled] = useState<boolean>(false);
+  const [targetValue, setTargetValue] = useState<string>('500');
+  const [targetUnit, setTargetUnit] = useState<'kb' | 'mb'>('kb');
 
   // PDF compression controls
   const [pdfPreset, setPdfPreset] = useState<PdfCompressionPreset>('recommended');
@@ -222,11 +323,21 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
   const [imgLockAspect, setImgLockAspect] = useState<boolean>(true);
   const [imgGrayscale, setImgGrayscale] = useState<boolean>(false);
 
+  // Office (Word / Excel) compression controls
+  const [officeQualityPct, setOfficeQualityPct] = useState<number>(78);
+  const [officeMaxWidth, setOfficeMaxWidth] =
+    useState<OfficeMaxImageWidth>('1600');
+  const [officeStripMetadata, setOfficeStripMetadata] = useState<boolean>(true);
+  const [officeRemoveThumbnail, setOfficeRemoveThumbnail] =
+    useState<boolean>(true);
+  const [officeResultMeta, setOfficeResultMeta] =
+    useState<OfficeCompressionResult | null>(null);
+
   const {
-    artifact: pdfArtifact,
-    url: pdfDownloadUrl,
-    setArtifact: setPdfArtifact,
-    clear: clearPdfArtifact,
+    artifact: singleArtifact,
+    url: singleDownloadUrl,
+    setArtifact: setSingleArtifact,
+    clear: clearSingleArtifact,
   } = useArtifactUrl();
 
   const {
@@ -235,6 +346,24 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     setBundle: setImageBundle,
     clear: clearImageBundle,
   } = useArtifactBundleUrls<ImageBatchCompressionResult>();
+
+  const clearOutputs = useCallback(() => {
+    clearSingleArtifact();
+    clearImageBundle();
+    setPdfResultMeta(null);
+    setOfficeResultMeta(null);
+  }, [clearSingleArtifact, clearImageBundle]);
+
+  const handlePurge = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    clearOutputs();
+    setInputs([]);
+    setErrorMessage('');
+    setPhase('empty');
+  }, [clearOutputs]);
+
+  const { purgeNow } = usePurgeableSession(handlePurge);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -255,17 +384,22 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     return PIPELINE_STEPS.map((step, idx) => ({
       id: step.id,
       num: step.num,
-      label: step.label,
+      label: t.compress.steps[step.id as keyof typeof t.compress.steps],
       state:
         idx < activeIdx ? 'done' : idx === activeIdx ? 'active' : 'pending',
     }));
-  }, [progress.stage]);
+  }, [progress.stage, t]);
 
-  const clearOutputs = () => {
-    clearPdfArtifact();
-    clearImageBundle();
-    setPdfResultMeta(null);
-  };
+  const resolvedTargetSizeKb = useMemo(() => {
+    if (!targetEnabled) {
+      return undefined;
+    }
+    const parsed = Number.parseFloat(targetValue);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return undefined;
+    }
+    return targetUnit === 'mb' ? Math.round(parsed * 1024) : Math.round(parsed);
+  }, [targetEnabled, targetUnit, targetValue]);
 
   const handleBackClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (
@@ -279,6 +413,12 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     }
     event.preventDefault();
     onBackCategory();
+  };
+
+  const handlePrivacyNavigate = (path: string) => {
+    if (onNavigate) {
+      onNavigate(path as RoutePath);
+    }
   };
 
   const applyPdfPreset = (preset: Exclude<PdfCompressionPreset, 'custom'>) => {
@@ -297,12 +437,13 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
       return;
     }
 
+    setPurgedNotice(false);
     const unsupported = rawFiles.filter((file) => !isSupportedFile(file, mode));
     if (unsupported.length > 0) {
       setErrorMessage(
-        mode === 'pdf'
-          ? `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. Gunakan berkas PDF (.pdf).`
-          : `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. Gunakan gambar PNG, JPG, atau WebP.`
+        fmt(modeCopy.unsupportedError, {
+          names: unsupported.map((f) => f.name).join(', '),
+        })
       );
       if (inputs.length === 0) {
         setPhase('empty');
@@ -312,7 +453,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
       return;
     }
 
-    const selected = mode === 'pdf' ? [rawFiles[0]] : rawFiles;
+    const selected = mode === 'image' ? rawFiles : [rawFiles[0]];
     setErrorMessage('');
     clearOutputs();
     setPhase('loading');
@@ -333,24 +474,29 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membaca berkas dari perangkat.'
+        err instanceof DomainError ? err.message : t.common.readFileFailed
       );
       setPhase(inputs.length > 0 ? 'error' : 'empty');
     }
   };
 
   const handleLoadSample = async () => {
+    setPurgedNotice(false);
     setErrorMessage('');
     clearOutputs();
     setPhase('loading');
 
     try {
-      const sample =
-        mode === 'pdf'
-          ? await container.createSamplePdfUseCase.execute()
-          : await createSampleImageInput();
+      let sample: DocumentInput;
+      if (mode === 'pdf') {
+        sample = await container.createSamplePdfUseCase.execute();
+      } else if (mode === 'image') {
+        sample = await createSampleImageInput();
+      } else if (mode === 'word') {
+        sample = await container.wordToolsUseCase.createSampleDocx();
+      } else {
+        sample = await container.excelToolsUseCase.createSampleXlsx();
+      }
       if (!isMountedRef.current) {
         return;
       }
@@ -361,7 +507,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh.'
+        err instanceof Error ? err.message : t.common.createSampleFailed
       );
       setPhase('empty');
     }
@@ -379,12 +525,13 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
   };
 
   const handleReset = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    clearOutputs();
-    setInputs([]);
-    setErrorMessage('');
-    setPhase('empty');
+    setPurgedNotice(false);
+    handlePurge();
+  };
+
+  const handleDeleteDataNow = () => {
+    purgeNow();
+    setPurgedNotice(true);
   };
 
   const handleCancel = () => {
@@ -400,13 +547,14 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    setPurgedNotice(false);
     setErrorMessage('');
     clearOutputs();
     setPhase('processing');
     setProgress({
       stage: 'reading',
       percent: 5,
-      message: 'Menyiapkan proses kompresi lokal...',
+      message: tcc.preparingMessage,
     });
 
     try {
@@ -418,6 +566,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           jpegQuality: pdfQualityPct / 100,
           grayscale: pdfGrayscale,
           stripMetadata: pdfStripMetadata,
+          targetSizeKb: resolvedTargetSizeKb,
         };
         const res = await container.compressFilesUseCase.compressPdf(
           inputs[0],
@@ -433,9 +582,10 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           return;
         }
         setPdfResultMeta(res);
-        setPdfArtifact(res.artifact);
+        setSingleArtifact(res.artifact);
+        setInputs([]);
         setPhase('complete');
-      } else {
+      } else if (mode === 'image') {
         const parsedW = Number.parseInt(imgCustomWidth, 10);
         const parsedH = Number.parseInt(imgCustomHeight, 10);
         const options: ImageCompressionOptions = {
@@ -446,6 +596,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           customHeight: Number.isFinite(parsedH) && parsedH > 0 ? parsedH : undefined,
           lockAspectRatio: imgLockAspect,
           grayscale: imgGrayscale,
+          targetSizeKb: resolvedTargetSizeKb,
         };
         const res = await container.compressFilesUseCase.compressImages(
           inputs,
@@ -461,6 +612,44 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           return;
         }
         setImageBundle(res);
+        setInputs([]);
+        setPhase('complete');
+      } else {
+        const options: OfficeCompressionOptions = {
+          imageQuality: officeQualityPct,
+          maxImageWidth: officeMaxWidth,
+          stripMetadata: officeStripMetadata,
+          removeThumbnail: officeRemoveThumbnail,
+          targetSizeKb: resolvedTargetSizeKb,
+        };
+        const res =
+          mode === 'word'
+            ? await container.compressFilesUseCase.compressDocx(
+                inputs[0],
+                options,
+                (evt) => {
+                  if (isMountedRef.current && !controller.signal.aborted) {
+                    setProgress(evt);
+                  }
+                },
+                controller.signal
+              )
+            : await container.compressFilesUseCase.compressXlsx(
+                inputs[0],
+                options,
+                (evt) => {
+                  if (isMountedRef.current && !controller.signal.aborted) {
+                    setProgress(evt);
+                  }
+                },
+                controller.signal
+              );
+        if (!isMountedRef.current || controller.signal.aborted) {
+          return;
+        }
+        setOfficeResultMeta(res);
+        setSingleArtifact(res.artifact);
+        setInputs([]);
         setPhase('complete');
       }
     } catch (err) {
@@ -472,9 +661,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Terjadi kesalahan saat mengompresi berkas.'
+        err instanceof DomainError ? err.message : tcc.compressFailed
       );
       setPhase('error');
     } finally {
@@ -484,16 +671,93 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
     }
   };
 
+  const renderTargetFeedback = (stats: CompressionStats) => {
+    if (stats.targetSizeBytes === undefined) {
+      return null;
+    }
+    if (stats.targetSizeMet) {
+      return (
+        <span className="target-size-badge target-size-badge--met">
+          {tts.metBadge}
+        </span>
+      );
+    }
+    return <p className="control-help target-size-note">{tts.bestEffortNote}</p>;
+  };
+
+  const renderTargetSizeControl = () => (
+    <div className="control-group target-size-box">
+      <span className="control-label">{tts.label}</span>
+      <label className="target-size-toggle">
+        <input
+          type="checkbox"
+          checked={targetEnabled}
+          onChange={(e) => setTargetEnabled(e.target.checked)}
+        />
+        <span>{tts.toggle}</span>
+      </label>
+
+      {targetEnabled && (
+        <div className="target-size-input-row">
+          <input
+            type="number"
+            min={1}
+            step="any"
+            className="text-input target-size-number"
+            placeholder={tts.placeholder}
+            aria-label={tts.label}
+            value={targetValue}
+            onChange={(e) => setTargetValue(e.target.value)}
+          />
+          <div className="segmented target-size-units" role="group" aria-label={tts.label}>
+            <button
+              type="button"
+              className="segmented-btn"
+              aria-pressed={targetUnit === 'kb'}
+              onClick={() => setTargetUnit('kb')}
+            >
+              {tts.unitKb}
+            </button>
+            <button
+              type="button"
+              className="segmented-btn"
+              aria-pressed={targetUnit === 'mb'}
+              onClick={() => setTargetUnit('mb')}
+            >
+              {tts.unitMb}
+            </button>
+          </div>
+        </div>
+      )}
+      <p className="control-help">{tts.hint}</p>
+    </div>
+  );
+
   const isUploadStage = phase === 'empty' || phase === 'loading';
   const isConfigureStage = phase === 'ready' || phase === 'error';
   const hasPdfResult =
     mode === 'pdf' &&
     phase === 'complete' &&
-    Boolean(pdfResultMeta && pdfArtifact && pdfDownloadUrl);
+    Boolean(pdfResultMeta && singleArtifact && singleDownloadUrl);
   const hasImageResult =
     mode === 'image' &&
     phase === 'complete' &&
     Boolean(imageBatchResult && imageBundleUrls);
+  const hasOfficeResult =
+    isOfficeMode &&
+    phase === 'complete' &&
+    Boolean(officeResultMeta && singleArtifact && singleDownloadUrl);
+
+  const stageMetaRight =
+    mode === 'pdf'
+      ? pdfEngineMode === 'structure'
+        ? t.compress.pdf.stageModeStructure
+        : `${pdfDpi} ${TECH_LABELS.dpi}`
+      : mode === 'image'
+        ? imgFormat === 'original'
+          ? t.compress.image.formatOriginal
+          : imgFormat.toUpperCase()
+        : `${officeQualityPct}%`;
 
   return (
     <section
@@ -552,7 +816,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
         </div>
       )}
 
-      {hasPdfResult && pdfResultMeta && pdfArtifact && pdfDownloadUrl && (
+      {hasPdfResult && pdfResultMeta && singleArtifact && singleDownloadUrl && (
         <div className="workflow-result-stage">
           <div
             className="surface-pane workflow-result-card"
@@ -563,57 +827,72 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan kompresi"
-                title="Kembali ke pengaturan"
-                onClick={() => setPhase('ready')}
+                aria-label={tcc.backToPdfSettingsAria}
+                title={t.common.backToSettings}
+                onClick={handleReset}
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">
-                {pdfResultMeta.stats.alreadyOptimal
-                  ? 'Sudah Optimal'
-                  : `Hemat ${pdfResultMeta.stats.savedPercent}%`}
-              </span>
+              <div className="workflow-result-badges">
+                {pdfResultMeta.stats.targetSizeMet && (
+                  <span className="target-size-badge target-size-badge--met">
+                    {tts.metBadge}
+                  </span>
+                )}
+                <span className="workflow-result-badge">
+                  {pdfResultMeta.stats.alreadyOptimal
+                    ? tcc.alreadyOptimalBadge
+                    : fmt(tcc.savedBadge, { percent: pdfResultMeta.stats.savedPercent })}
+                </span>
+              </div>
             </div>
 
             <div className="workflow-result-body">
-              <h2 className="workflow-result-title">PDF terkompresi siap diunduh</h2>
+              <h2 className="workflow-result-title">{t.compress.pdf.readyTitle}</h2>
               <p className="workflow-result-summary">
-                <strong>{pdfArtifact.fileName}</strong> ({pdfArtifact.pageCount} halaman)
+                <strong>{singleArtifact.fileName}</strong> ({singleArtifact.pageCount}{' '}
+                {t.common.pages})
               </p>
 
-              <div
-                className="state-panel"
-                style={{ width: '100%', textAlign: 'left', marginTop: '0.5rem' }}
-              >
+              <div className="state-panel compress-result-panel">
                 <div className="state-heading-row">
-                  <span className="control-label">Perbandingan Ukuran Berkas</span>
+                  <span className="control-label">{tcc.sizeComparisonLabel}</span>
                   <strong>{renderSavingsSummary(pdfResultMeta.stats)}</strong>
                 </div>
-                <p className="control-help" style={{ marginTop: '0.35rem' }}>
-                  Sebelum: <strong>{formatBytes(pdfResultMeta.stats.originalBytes)}</strong>{' '}
-                  &rarr; Sesudah:{' '}
+                <p className="control-help">
+                  {tcc.beforeLabel}{' '}
+                  <strong>{formatBytes(pdfResultMeta.stats.originalBytes)}</strong> &rarr;{' '}
+                  {tcc.afterLabel}{' '}
                   <strong>{formatBytes(pdfResultMeta.stats.compressedBytes)}</strong>
                   {pdfResultMeta.usedEngineMode === 'raster'
-                    ? ` | ${pdfDpi} DPI | JPEG ${pdfQualityPct}%${pdfGrayscale ? ' | Grayscale' : ''}`
-                    : ' | Optimasi Struktur (teks tetap bisa dipilih)'}
+                    ? ` | ${pdfDpi} ${TECH_LABELS.dpi} | ${TECH_LABELS.jpeg} ${pdfQualityPct}%${pdfGrayscale ? ` | ${TECH_LABELS.grayscale}` : ''}`
+                    : ` | ${t.compress.pdf.structureSummary}`}
                 </p>
+                {pdfResultMeta.stats.targetSizeBytes !== undefined &&
+                  !pdfResultMeta.stats.targetSizeMet &&
+                  renderTargetFeedback(pdfResultMeta.stats)}
                 {pdfResultMeta.stats.alreadyOptimal && (
-                  <p className="control-help" style={{ marginTop: '0.35rem' }}>
+                  <p className="control-help">
                     {pdfResultMeta.usedEngineMode === 'structure'
-                      ? 'Struktur PDF sumber sudah ringkas. Coba mode "Kompresi Gambar & DPI" atau preset Direkomendasikan / Ekstrem untuk pengurangan ukuran lebih besar.'
-                      : 'Ukuran berkas sudah mendekati batas optimal untuk pengaturan DPI dan kualitas ini. Coba turunkan DPI atau kualitas JPEG.'}
+                      ? t.compress.pdf.optimalStructureHint
+                      : t.compress.pdf.optimalRasterHint}
                   </p>
                 )}
               </div>
 
+              <PrivacyNotice
+                variant="done"
+                onNavigate={handlePrivacyNavigate}
+                className="workflow-privacy-notice"
+              />
+
               <div className="workflow-result-actions">
                 <a
-                  href={pdfDownloadUrl}
-                  download={pdfArtifact.fileName}
+                  href={singleDownloadUrl}
+                  download={singleArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {pdfArtifact.fileName}
+                  {fmt(t.common.downloadFile, { name: singleArtifact.fileName })}
                 </a>
               </div>
 
@@ -623,14 +902,21 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleReset}
                 >
-                  Kompres PDF Lain
+                  {t.compress.pdf.compressAnother}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleDeleteDataNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={onBackCategory}
                 >
-                  Kembali ke {meta.backLabel}
+                  {fmt(t.common.backToCategory, { category: meta.backLabel })}
                 </button>
               </div>
             </div>
@@ -649,50 +935,67 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan kompresi gambar"
-                title="Kembali ke pengaturan"
-                onClick={() => setPhase('ready')}
+                aria-label={tcc.backToImageSettingsAria}
+                title={t.common.backToSettings}
+                onClick={handleReset}
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">
-                {imageBatchResult.totalStats.alreadyOptimal
-                  ? 'Sudah Optimal'
-                  : `Hemat ${imageBatchResult.totalStats.savedPercent}%`}
-              </span>
+              <div className="workflow-result-badges">
+                {imageBatchResult.totalStats.targetSizeMet && (
+                  <span className="target-size-badge target-size-badge--met">
+                    {tts.metBadge}
+                  </span>
+                )}
+                <span className="workflow-result-badge">
+                  {imageBatchResult.totalStats.alreadyOptimal
+                    ? tcc.alreadyOptimalBadge
+                    : fmt(tcc.savedBadge, {
+                        percent: imageBatchResult.totalStats.savedPercent,
+                      })}
+                </span>
+              </div>
             </div>
 
             <div className="workflow-result-body">
               <h2 className="workflow-result-title">
                 {imageBatchResult.items.length === 1
-                  ? 'Gambar terkompresi siap diunduh'
-                  : `${imageBatchResult.items.length} gambar terkompresi siap diunduh`}
+                  ? t.compress.image.readyTitleSingle
+                  : fmt(t.compress.image.readyTitlePlural, {
+                      count: imageBatchResult.items.length,
+                    })}
               </h2>
               <p className="workflow-result-summary">
                 <strong>{imageBatchResult.primaryArtifact.fileName}</strong> (
                 {formatBytes(imageBatchResult.primaryArtifact.sizeBytes)})
               </p>
 
-              <div
-                className="state-panel"
-                style={{ width: '100%', textAlign: 'left', marginTop: '0.5rem' }}
-              >
+              <div className="state-panel compress-result-panel">
                 <div className="state-heading-row">
-                  <span className="control-label">Total Penghematan</span>
+                  <span className="control-label">{tcc.totalSavingsLabel}</span>
                   <strong>{renderSavingsSummary(imageBatchResult.totalStats)}</strong>
                 </div>
-                <p className="control-help" style={{ marginTop: '0.35rem' }}>
-                  Sebelum:{' '}
+                <p className="control-help">
+                  {tcc.beforeLabel}{' '}
                   <strong>
                     {formatBytes(imageBatchResult.totalStats.originalBytes)}
                   </strong>{' '}
-                  &rarr; Sesudah:{' '}
+                  &rarr; {tcc.afterLabel}{' '}
                   <strong>
                     {formatBytes(imageBatchResult.totalStats.compressedBytes)}
                   </strong>{' '}
-                  | Metadata EXIF dihapus otomatis
+                  | {t.compress.image.exifRemovedNote}
                 </p>
+                {imageBatchResult.totalStats.targetSizeBytes !== undefined &&
+                  !imageBatchResult.totalStats.targetSizeMet &&
+                  renderTargetFeedback(imageBatchResult.totalStats)}
               </div>
+
+              <PrivacyNotice
+                variant="done"
+                onNavigate={handlePrivacyNavigate}
+                className="workflow-privacy-notice"
+              />
 
               <div className="workflow-result-actions">
                 <a
@@ -700,7 +1003,9 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   download={imageBatchResult.primaryArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {imageBatchResult.primaryArtifact.fileName}
+                  {fmt(t.common.downloadFile, {
+                    name: imageBatchResult.primaryArtifact.fileName,
+                  })}
                 </a>
               </div>
 
@@ -710,14 +1015,21 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleReset}
                 >
-                  Kompres Gambar Lain
+                  {t.compress.image.compressAnother}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleDeleteDataNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={onBackCategory}
                 >
-                  Kembali ke {meta.backLabel}
+                  {fmt(t.common.backToCategory, { category: meta.backLabel })}
                 </button>
               </div>
             </div>
@@ -726,16 +1038,14 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
               {imageBatchResult.items.map((item, idx) => (
                 <div key={item.artifact.fileName} className="result-row">
                   <div className="result-row-info">
-                    <span className="result-row-name">
-                      {item.artifact.fileName}
-                    </span>
+                    <span className="result-row-name">{item.artifact.fileName}</span>
                     <span className="result-row-meta">
                       {formatBytes(item.stats.originalBytes)} &rarr;{' '}
                       {formatBytes(item.stats.compressedBytes)} (
                       {item.stats.alreadyOptimal
-                        ? 'optimal'
+                        ? t.compress.image.optimalShort
                         : `-${item.stats.savedPercent}%`}
-                      ) | {item.width}x{item.height} px
+                      ) | {item.width}x{item.height} {TECH_LABELS.px}
                     </span>
                   </div>
                   <a
@@ -743,10 +1053,116 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                     download={item.artifact.fileName}
                     className="btn-secondary download-link"
                   >
-                    Unduh
+                    {t.common.download}
                   </a>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hasOfficeResult && officeResultMeta && singleArtifact && singleDownloadUrl && (
+        <div className="workflow-result-stage">
+          <div
+            className="surface-pane workflow-result-card"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="workflow-result-top">
+              <button
+                type="button"
+                className="workflow-back-circle"
+                aria-label={t.common.backToSettings}
+                title={t.common.backToSettings}
+                onClick={handleReset}
+              >
+                &larr;
+              </button>
+              <div className="workflow-result-badges">
+                {officeResultMeta.stats.targetSizeMet && (
+                  <span className="target-size-badge target-size-badge--met">
+                    {tts.metBadge}
+                  </span>
+                )}
+                <span className="workflow-result-badge">
+                  {officeResultMeta.stats.alreadyOptimal
+                    ? tcc.alreadyOptimalBadge
+                    : fmt(tcc.savedBadge, {
+                        percent: officeResultMeta.stats.savedPercent,
+                      })}
+                </span>
+              </div>
+            </div>
+
+            <div className="workflow-result-body">
+              <h2 className="workflow-result-title">
+                {mode === 'word' ? toc.wordReadyTitle : toc.excelReadyTitle}
+              </h2>
+              <p className="workflow-result-summary">
+                <strong>{singleArtifact.fileName}</strong> (
+                {formatBytes(singleArtifact.sizeBytes)})
+              </p>
+
+              <div className="state-panel compress-result-panel">
+                <div className="state-heading-row">
+                  <span className="control-label">{tcc.sizeComparisonLabel}</span>
+                  <strong>{renderSavingsSummary(officeResultMeta.stats)}</strong>
+                </div>
+                <p className="control-help">
+                  {tcc.beforeLabel}{' '}
+                  <strong>{formatBytes(officeResultMeta.stats.originalBytes)}</strong>{' '}
+                  &rarr; {tcc.afterLabel}{' '}
+                  <strong>{formatBytes(officeResultMeta.stats.compressedBytes)}</strong>{' '}
+                  |{' '}
+                  {fmt(toc.embeddedImagesSummary, {
+                    count: officeResultMeta.imagesRecompressed,
+                  })}
+                </p>
+                {officeResultMeta.stats.targetSizeBytes !== undefined &&
+                  !officeResultMeta.stats.targetSizeMet &&
+                  renderTargetFeedback(officeResultMeta.stats)}
+              </div>
+
+              <PrivacyNotice
+                variant="done"
+                onNavigate={handlePrivacyNavigate}
+                className="workflow-privacy-notice"
+              />
+
+              <div className="workflow-result-actions">
+                <a
+                  href={singleDownloadUrl}
+                  download={singleArtifact.fileName}
+                  className="btn-primary download-link workflow-download-btn"
+                >
+                  {fmt(t.common.downloadFile, { name: singleArtifact.fileName })}
+                </a>
+              </div>
+
+              <div className="workflow-result-secondary">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleReset}
+                >
+                  {mode === 'word' ? toc.wordAnotherButton : toc.excelAnotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleDeleteDataNow}
+                >
+                  {t.privacy.deleteDataNow}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={onBackCategory}
+                >
+                  {fmt(t.common.backToCategory, { category: meta.backLabel })}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -765,15 +1181,11 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           <Stage3D
             mode="empty"
             formatTag={meta.stageTag}
-            title={
-              mode === 'pdf'
-                ? 'Belum ada berkas PDF dimuat'
-                : 'Belum ada berkas gambar dimuat'
-            }
-            metaLeft="Siap"
-            metaRight={mode === 'pdf' ? `${pdfDpi} DPI` : imgFormat.toUpperCase()}
-            captionLeft="Tarik berkas ke panggung atau pilih dari perangkat"
-            captionRight="100% Lokal"
+            title={modeCopy.noFileLoaded}
+            metaLeft={t.common.ready}
+            metaRight={stageMetaRight}
+            captionLeft={t.common.dropOrPickFile}
+            captionRight={t.common.localOnly}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -793,8 +1205,8 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
           {phase === 'loading' ? (
             <GeneralLoader
               variant="panel"
-              title="Memuat Berkas"
-              subtitle="Membaca data biner dan menyiapkan ruang kompresi lokal..."
+              title={tcc.loadingTitle}
+              subtitle={tcc.loadingSubtitle}
               motionPaused={motionPaused}
             />
           ) : (
@@ -823,7 +1235,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   className="btn-primary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Pilih Berkas
+                  {t.common.chooseFile}
                 </button>
                 <button
                   type="button"
@@ -833,6 +1245,18 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   {meta.sampleLabel}
                 </button>
               </div>
+            </div>
+          )}
+
+          <PrivacyNotice
+            variant="local"
+            onNavigate={handlePrivacyNavigate}
+            className="workflow-privacy-notice"
+          />
+
+          {purgedNotice && (
+            <div className="state-panel" role="status" aria-live="polite">
+              <p className="control-help">{t.privacy.dataClearedNotice}</p>
             </div>
           )}
 
@@ -857,20 +1281,12 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
               title={
                 inputs.length === 1
                   ? inputs[0].name
-                  : `${inputs.length} gambar siap dikompresi`
+                  : fmt(t.compress.image.stageFilesReady, { count: inputs.length })
               }
               metaLeft={formatBytes(totalInputBytes)}
-              metaRight={
-                mode === 'pdf'
-                  ? pdfEngineMode === 'structure'
-                    ? 'Struktur'
-                    : `${pdfDpi} DPI`
-                  : imgFormat === 'original'
-                    ? 'Asli'
-                    : imgFormat.toUpperCase()
-              }
-              captionLeft="Tarik berkas lain untuk mengganti atau menambah masukan"
-              captionRight="100% Lokal"
+              metaRight={stageMetaRight}
+              captionLeft={t.common.dropAnotherToReplaceOrAdd}
+              captionRight={t.common.localOnly}
               motionPaused={motionPaused}
               isDragOver={isDragOver}
               onDragOver={(e) => {
@@ -892,10 +1308,10 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                 <span className="active-file-name">
                   {inputs.length === 1
                     ? inputs[0].name
-                    : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
+                    : `${inputs[0].name} (${fmt(t.common.moreFiles, { count: inputs.length - 1 })})`}
                 </span>
                 <span className="active-file-specs">
-                  {inputs.length} berkas | {formatBytes(totalInputBytes)}
+                  {inputs.length} {t.common.files} | {formatBytes(totalInputBytes)}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -904,20 +1320,24 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {mode === 'image' ? 'Tambah Gambar' : 'Ganti PDF'}
+                  {mode === 'image'
+                    ? t.compress.image.addButton
+                    : mode === 'pdf'
+                      ? t.compress.pdf.replaceButton
+                      : t.common.replaceFile}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick={handleReset}
+                  onClick={handleDeleteDataNow}
                 >
-                  Bersihkan
+                  {t.privacy.deleteDataNow}
                 </button>
               </div>
             </div>
 
             {mode === 'image' && inputs.length > 0 && (
-              <div className="result-list" style={{ marginTop: '0.75rem' }}>
+              <div className="result-list">
                 {inputs.map((item) => (
                   <div key={item.id} className="result-row">
                     <div className="result-row-info">
@@ -929,15 +1349,21 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                     <button
                       type="button"
                       className="btn-ghost"
-                      aria-label={`Hapus ${item.name}`}
+                      aria-label={fmt(t.common.removeItemAria, { name: item.name })}
                       onClick={() => handleRemoveInput(item.id)}
                     >
-                      Hapus
+                      {t.common.remove}
                     </button>
                   </div>
                 ))}
               </div>
             )}
+
+            <PrivacyNotice
+              variant="local"
+              onNavigate={handlePrivacyNavigate}
+              className="workflow-privacy-notice"
+            />
 
             {phase === 'error' && errorMessage && (
               <div
@@ -946,7 +1372,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                 aria-live="assertive"
               >
                 <div className="state-heading-row">
-                  <h3 className="state-title">Kompresi Gagal</h3>
+                  <h3 className="state-title">{tcc.compressFailed}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
                 <div className="state-actions">
@@ -955,25 +1381,22 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                     className="btn-secondary"
                     onClick={() => setPhase('ready')}
                   >
-                    Coba Lagi
+                    {t.common.retry}
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          <aside
-            className="surface-pane controls-pane"
-            aria-label="Pengaturan kompresi"
-          >
-            {mode === 'pdf' ? (
+          <aside className="surface-pane controls-pane" aria-label={tcc.controlsAria}>
+            {mode === 'pdf' && (
               <>
                 <div className="control-group">
-                  <span className="control-label">Preset Kompresi PDF</span>
+                  <span className="control-label">{t.compress.pdf.presetLabel}</span>
                   <div
                     className="segmented"
                     role="group"
-                    aria-label="Preset kompresi PDF"
+                    aria-label={t.compress.pdf.presetAria}
                   >
                     <button
                       type="button"
@@ -981,7 +1404,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={pdfPreset === 'low'}
                       onClick={() => applyPdfPreset('low')}
                     >
-                      Ringan
+                      {t.compress.pdf.presetLow}
                     </button>
                     <button
                       type="button"
@@ -989,7 +1412,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={pdfPreset === 'recommended'}
                       onClick={() => applyPdfPreset('recommended')}
                     >
-                      Rekomendasi
+                      {t.compress.pdf.presetRecommended}
                     </button>
                     <button
                       type="button"
@@ -997,7 +1420,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={pdfPreset === 'extreme'}
                       onClick={() => applyPdfPreset('extreme')}
                     >
-                      Ekstrem
+                      {t.compress.pdf.presetExtreme}
                     </button>
                     <button
                       type="button"
@@ -1005,29 +1428,25 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={pdfPreset === 'custom'}
                       onClick={() => setPdfPreset('custom')}
                     >
-                      Kustom
+                      {t.compress.pdf.presetCustom}
                     </button>
                   </div>
                   <p className="control-help">
-                    {pdfPreset === 'low' &&
-                      'Optimasi struktur tanpa mengubah teks menjadi gambar. Kualitas maksimal.'}
-                    {pdfPreset === 'recommended' &&
-                      'Seimbang antara ketajaman bacaan (150 DPI, 78% JPEG) dan penghematan ukuran.'}
-                    {pdfPreset === 'extreme' &&
-                      'Ukuran sekecil mungkin (96 DPI, 52% JPEG) untuk lampiran email atau unggah cepat.'}
-                    {pdfPreset === 'custom' &&
-                      'Kendali penuh atas mode mesin, resolusi DPI, kualitas JPEG, grayscale, dan metadata.'}
+                    {pdfPreset === 'low' && t.compress.pdf.presetLowHelp}
+                    {pdfPreset === 'recommended' && t.compress.pdf.presetRecommendedHelp}
+                    {pdfPreset === 'extreme' && t.compress.pdf.presetExtremeHelp}
+                    {pdfPreset === 'custom' && t.compress.pdf.presetCustomHelp}
                   </p>
                 </div>
 
                 <hr className="control-divider" />
 
                 <div className="control-group">
-                  <span className="control-label">Mode Mesin Kompresi</span>
+                  <span className="control-label">{t.compress.pdf.engineLabel}</span>
                   <div
                     className="segmented"
                     role="group"
-                    aria-label="Mode mesin kompresi PDF"
+                    aria-label={t.compress.pdf.engineAria}
                   >
                     <button
                       type="button"
@@ -1038,7 +1457,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                         setPdfPreset('custom');
                       }}
                     >
-                      Optimasi Struktur
+                      {t.compress.pdf.engineStructure}
                     </button>
                     <button
                       type="button"
@@ -1049,13 +1468,13 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                         setPdfPreset('custom');
                       }}
                     >
-                      Kompresi Gambar &amp; DPI
+                      {t.compress.pdf.engineRaster}
                     </button>
                   </div>
                   <p className="control-help">
                     {pdfEngineMode === 'structure'
-                      ? 'Optimasi Struktur (Teks tetap bisa dipilih): memadatkan aliran objek PDF dan menghapus metadata tanpa rasterisasi.'
-                      : 'Kompresi Gambar & DPI (Hemat Maksimal): merender ulang halaman pada DPI pilihan dan menyandikan ulang JPEG.'}
+                      ? t.compress.pdf.engineStructureHelp
+                      : t.compress.pdf.engineRasterHelp}
                   </p>
                 </div>
 
@@ -1064,11 +1483,11 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                     <hr className="control-divider" />
 
                     <div className="control-group">
-                      <span className="control-label">Resolusi Halaman (DPI)</span>
+                      <span className="control-label">{t.compress.pdf.dpiLabel}</span>
                       <div
                         className="segmented"
                         role="group"
-                        aria-label="Pilihan DPI kompresi PDF"
+                        aria-label={t.compress.pdf.dpiAria}
                       >
                         {PDF_DPI_OPTIONS.map((dpiVal) => (
                           <button
@@ -1091,7 +1510,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
 
                     <div className="control-group">
                       <label htmlFor="pdf-jpeg-quality" className="control-label">
-                        Kualitas JPEG: {pdfQualityPct}%
+                        {fmt(t.compress.pdf.jpegQualityLabel, { percent: pdfQualityPct })}
                       </label>
                       <input
                         id="pdf-jpeg-quality"
@@ -1104,24 +1523,15 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                           setPdfQualityPct(Number(e.target.value));
                           setPdfPreset('custom');
                         }}
-                        style={{ width: '100%', accentColor: 'var(--accent-vermilion)' }}
+                        className="range-slider"
                       />
-                      <p className="control-help">
-                        Rentang 30% (paling ringan) hingga 95% (detail sangat tajam).
-                      </p>
+                      <p className="control-help">{t.compress.pdf.jpegQualityHelp}</p>
                     </div>
 
                     <hr className="control-divider" />
 
                     <div className="control-group">
-                      <label
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.55rem',
-                          cursor: 'pointer',
-                        }}
-                      >
+                      <label className="checkbox-row">
                         <input
                           type="checkbox"
                           checked={pdfGrayscale}
@@ -1130,7 +1540,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                             setPdfPreset('custom');
                           }}
                         />
-                        <span>Konversi ke Grayscale (Hitam Putih)</span>
+                        <span>{t.compress.pdf.grayscaleLabel}</span>
                       </label>
                     </div>
                   </>
@@ -1139,14 +1549,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                 <hr className="control-divider" />
 
                 <div className="control-group">
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.55rem',
-                      cursor: 'pointer',
-                    }}
-                  >
+                  <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={pdfStripMetadata}
@@ -1155,18 +1558,20 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                         setPdfPreset('custom');
                       }}
                     />
-                    <span>Hapus Metadata PDF (Judul, Penulis, Produser)</span>
+                    <span>{t.compress.pdf.stripMetadataLabel}</span>
                   </label>
                 </div>
               </>
-            ) : (
+            )}
+
+            {mode === 'image' && (
               <>
                 <div className="control-group">
-                  <span className="control-label">Format Keluaran</span>
+                  <span className="control-label">{t.compress.image.formatLabel}</span>
                   <div
                     className="segmented"
                     role="group"
-                    aria-label="Format keluaran gambar"
+                    aria-label={t.compress.image.formatAria}
                   >
                     <button
                       type="button"
@@ -1174,7 +1579,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgFormat === 'original'}
                       onClick={() => setImgFormat('original')}
                     >
-                      Asli
+                      {t.compress.image.formatOriginal}
                     </button>
                     <button
                       type="button"
@@ -1182,7 +1587,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgFormat === 'webp'}
                       onClick={() => setImgFormat('webp')}
                     >
-                      WebP
+                      {TECH_LABELS.webp}
                     </button>
                     <button
                       type="button"
@@ -1190,7 +1595,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgFormat === 'jpg'}
                       onClick={() => setImgFormat('jpg')}
                     >
-                      JPG
+                      {TECH_LABELS.jpg}
                     </button>
                     <button
                       type="button"
@@ -1198,18 +1603,14 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgFormat === 'png'}
                       onClick={() => setImgFormat('png')}
                     >
-                      PNG
+                      {TECH_LABELS.png}
                     </button>
                   </div>
                   <p className="control-help">
-                    {imgFormat === 'original' &&
-                      'Pertahankan format asli setiap berkas gambar.'}
-                    {imgFormat === 'webp' &&
-                      'WebP (Paling Ringan): ukuran terkecil untuk web dengan ketajaman modern.'}
-                    {imgFormat === 'jpg' &&
-                      'JPG (Kompatibel Luas): ideal untuk foto dan berbagi lintas perangkat.'}
-                    {imgFormat === 'png' &&
-                      'PNG (Lossless): tanpa kehilangan detail kompresi, mendukung transparansi.'}
+                    {imgFormat === 'original' && t.compress.image.formatOriginalHelp}
+                    {imgFormat === 'webp' && t.compress.image.formatWebpHelp}
+                    {imgFormat === 'jpg' && t.compress.image.formatJpgHelp}
+                    {imgFormat === 'png' && t.compress.image.formatPngHelp}
                   </p>
                 </div>
 
@@ -1217,7 +1618,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
 
                 <div className="control-group">
                   <label htmlFor="img-quality-slider" className="control-label">
-                    Kualitas Kompresi: {imgQualityPct}%
+                    {fmt(t.compress.image.qualityLabel, { percent: imgQualityPct })}
                   </label>
                   <input
                     id="img-quality-slider"
@@ -1228,23 +1629,23 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                     disabled={imgFormat === 'png'}
                     value={imgQualityPct}
                     onChange={(e) => setImgQualityPct(Number(e.target.value))}
-                    style={{ width: '100%', accentColor: 'var(--accent-vermilion)' }}
+                    className="range-slider"
                   />
                   <p className="control-help">
                     {imgFormat === 'png'
-                      ? 'PNG menggunakan kompresi lossless; slider kualitas aktif untuk WebP dan JPG.'
-                      : 'Aktif untuk keluaran WebP dan JPG (10% paling ringan hingga 100% tertinggi).'}
+                      ? t.compress.image.qualityPngHelp
+                      : t.compress.image.qualityLossyHelp}
                   </p>
                 </div>
 
                 <hr className="control-divider" />
 
                 <div className="control-group">
-                  <span className="control-label">Ubah Ukuran (Resize)</span>
+                  <span className="control-label">{t.compress.image.resizeLabel}</span>
                   <div
                     className="segmented"
                     role="group"
-                    aria-label="Preset ubah ukuran gambar"
+                    aria-label={t.compress.image.resizeAria}
                   >
                     <button
                       type="button"
@@ -1252,7 +1653,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgResizePreset === 'original'}
                       onClick={() => setImgResizePreset('original')}
                     >
-                      Asli
+                      {t.compress.image.resizeOriginal}
                     </button>
                     <button
                       type="button"
@@ -1260,7 +1661,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgResizePreset === '1920'}
                       onClick={() => setImgResizePreset('1920')}
                     >
-                      1920px
+                      {TECH_LABELS.resize1920}
                     </button>
                     <button
                       type="button"
@@ -1268,7 +1669,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgResizePreset === '1280'}
                       onClick={() => setImgResizePreset('1280')}
                     >
-                      1280px
+                      {TECH_LABELS.resize1280}
                     </button>
                     <button
                       type="button"
@@ -1276,7 +1677,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgResizePreset === '800'}
                       onClick={() => setImgResizePreset('800')}
                     >
-                      800px
+                      {TECH_LABELS.resize800}
                     </button>
                     <button
                       type="button"
@@ -1284,34 +1685,22 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       aria-pressed={imgResizePreset === 'custom'}
                       onClick={() => setImgResizePreset('custom')}
                     >
-                      Kustom
+                      {t.compress.image.resizeCustom}
                     </button>
                   </div>
                   <p className="control-help">
-                    {imgResizePreset === 'original' &&
-                      'Pertahankan dimensi piksel asli gambar.'}
-                    {imgResizePreset === '1920' &&
-                      'Maks 1920px (Full HD) pada sisi terpanjang tanpa memperbesar gambar kecil.'}
-                    {imgResizePreset === '1280' &&
-                      'Maks 1280px (HD) untuk presentasi dan dokumen digital.'}
-                    {imgResizePreset === '800' &&
-                      'Maks 800px (Web) untuk unggahan cepat dan ukuran ekstra kecil.'}
-                    {imgResizePreset === 'custom' &&
-                      'Tentukan lebar dan tinggi target dalam piksel.'}
+                    {imgResizePreset === 'original' && t.compress.image.resizeOriginalHelp}
+                    {imgResizePreset === '1920' && t.compress.image.resize1920Help}
+                    {imgResizePreset === '1280' && t.compress.image.resize1280Help}
+                    {imgResizePreset === '800' && t.compress.image.resize800Help}
+                    {imgResizePreset === 'custom' && t.compress.image.resizeCustomHelp}
                   </p>
 
                   {imgResizePreset === 'custom' && (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1fr 1fr',
-                        gap: '0.6rem',
-                        marginTop: '0.5rem',
-                      }}
-                    >
+                    <div className="compress-custom-dims">
                       <div>
                         <label htmlFor="img-custom-w" className="control-label">
-                          Lebar (px)
+                          {t.compress.image.widthLabel}
                         </label>
                         <input
                           id="img-custom-w"
@@ -1325,7 +1714,7 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                       </div>
                       <div>
                         <label htmlFor="img-custom-h" className="control-label">
-                          Tinggi (px)
+                          {t.compress.image.heightLabel}
                         </label>
                         <input
                           id="img-custom-h"
@@ -1337,21 +1726,13 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                           onChange={(e) => setImgCustomHeight(e.target.value)}
                         />
                       </div>
-                      <label
-                        style={{
-                          gridColumn: '1 / -1',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.5rem',
-                          cursor: 'pointer',
-                        }}
-                      >
+                      <label className="checkbox-row compress-custom-span">
                         <input
                           type="checkbox"
                           checked={imgLockAspect}
                           onChange={(e) => setImgLockAspect(e.target.checked)}
                         />
-                        <span>Kunci rasio aspek proporsional</span>
+                        <span>{t.compress.image.lockAspectLabel}</span>
                       </label>
                     </div>
                   )}
@@ -1360,42 +1741,115 @@ export const CompressWorkspace: React.FC<CompressWorkspaceProps> = ({
                 <hr className="control-divider" />
 
                 <div className="control-group">
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.55rem',
-                      cursor: 'pointer',
-                    }}
-                  >
+                  <label className="checkbox-row">
                     <input
                       type="checkbox"
                       checked={imgGrayscale}
                       onChange={(e) => setImgGrayscale(e.target.checked)}
                     />
-                    <span>Konversi ke Grayscale</span>
+                    <span>{t.compress.image.grayscaleLabel}</span>
                   </label>
-                  <p className="control-help">
-                    Metadata EXIF (lokasi GPS, kamera, waktu) dihapus otomatis saat gambar dirender ulang.
-                  </p>
+                  <p className="control-help">{t.compress.image.exifHelp}</p>
+                </div>
+              </>
+            )}
+
+            {isOfficeMode && (
+              <>
+                <div className="control-group">
+                  <span className="control-label">{tts.officeTitle}</span>
+                  <p className="control-help">{tts.officeSubtitle}</p>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <label htmlFor="office-img-quality" className="control-label">
+                    {fmt(tts.imageQuality, { percent: officeQualityPct })}
+                  </label>
+                  <input
+                    id="office-img-quality"
+                    type="range"
+                    min={30}
+                    max={95}
+                    step={1}
+                    value={officeQualityPct}
+                    onChange={(e) => setOfficeQualityPct(Number(e.target.value))}
+                    className="range-slider"
+                  />
+                  <p className="control-help">{toc.recompressImagesLabel}</p>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <span className="control-label">{tts.maxImageWidth}</span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label={tts.maxImageWidth}
+                  >
+                    {OFFICE_WIDTH_OPTIONS.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={officeMaxWidth === opt}
+                        onClick={() => setOfficeMaxWidth(opt)}
+                      >
+                        {opt === 'original' ? tts.originalWidth : `${opt}px`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <hr className="control-divider" />
+
+                <div className="control-group">
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={officeStripMetadata}
+                      onChange={(e) => setOfficeStripMetadata(e.target.checked)}
+                    />
+                    <span>{toc.stripMetadataLabel}</span>
+                  </label>
+                </div>
+
+                <div className="control-group">
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={officeRemoveThumbnail}
+                      onChange={(e) => setOfficeRemoveThumbnail(e.target.checked)}
+                    />
+                    <span>{toc.removeThumbnailLabel}</span>
+                  </label>
                 </div>
               </>
             )}
 
             <hr className="control-divider" />
 
+            {renderTargetSizeControl()}
+
+            <hr className="control-divider" />
+
             <button
               type="button"
-              className="btn-primary"
-              style={{ width: '100%' }}
+              className="btn-primary controls-cta-full"
               disabled={inputs.length === 0}
               onClick={() => void handleExecuteCompression()}
             >
               {mode === 'pdf'
-                ? 'Kompres PDF Sekarang'
-                : inputs.length > 1
-                  ? `Kompres ${inputs.length} Gambar Sekarang`
-                  : 'Kompres Gambar Sekarang'}
+                ? t.compress.pdf.startButton
+                : mode === 'image'
+                  ? inputs.length > 1
+                    ? fmt(t.compress.image.startPluralButton, { count: inputs.length })
+                    : t.compress.image.startSingleButton
+                  : mode === 'word'
+                    ? toc.wordStartButton
+                    : toc.excelStartButton}
             </button>
           </aside>
         </div>

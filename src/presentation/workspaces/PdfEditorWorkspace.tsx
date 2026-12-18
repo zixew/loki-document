@@ -10,35 +10,44 @@ import { screenToPageNormalized } from '@/application/services/CoordinateMapper'
 import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
+import { fmt, useI18n } from '../i18n/I18nContext';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
 interface PdfEditorWorkspaceProps {
   motionPaused?: boolean;
   onBackHome?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 type EditorTool = 'select' | PdfAnnotationType;
 
-const INK_SWATCHES: Array<{ id: AnnotationColor; label: string }> = [
-  { id: 'ink', label: 'Hitam' },
-  { id: 'vermilion', label: 'Vermilion' },
-  { id: 'navy', label: 'Biru Arsip' },
-  { id: 'forest', label: 'Hijau' },
+const INK_SWATCH_IDS: readonly AnnotationColor[] = [
+  'ink',
+  'vermilion',
+  'navy',
+  'forest',
 ];
 
-const HIGHLIGHT_SWATCHES: Array<{ id: HighlightColor; label: string }> = [
-  { id: 'amber', label: 'Kuning' },
-  { id: 'mint', label: 'Mint' },
-  { id: 'sky', label: 'Biru' },
-  { id: 'rose', label: 'Mawar' },
+const HIGHLIGHT_SWATCH_IDS: readonly HighlightColor[] = [
+  'amber',
+  'mint',
+  'sky',
+  'rose',
 ];
+
+const DEFAULT_SIGNATURE_PLACEHOLDER = 'LokiDocument';
 
 export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   motionPaused = false,
   onBackHome,
+  onNavigate,
 }) => {
+  const { t } = useI18n();
+  const te = t.editor;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const isMountedRef = useRef(true);
@@ -57,7 +66,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const [tool, setTool] = useState<EditorTool>('select');
   const [zoom, setZoom] = useState<number>(1);
-  const [draftText, setDraftText] = useState<string>('Catatan Editorial');
+  const [draftText, setDraftText] = useState<string>(() => te.defaultDraftText);
   const [draftFontSize, setDraftFontSize] = useState<number>(13);
   const [draftTextColor, setDraftTextColor] = useState<AnnotationColor>('ink');
   const [draftSignature, setDraftSignature] = useState<string>('Raka Pratama');
@@ -68,12 +77,34 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [isLoadingDoc, setIsLoadingDoc] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [dataClearedNotice, setDataClearedNotice] = useState(false);
   const {
     artifact: exportedArtifact,
     url: exportUrl,
     setArtifact: setExportedArtifact,
     clear: clearExportOutput,
   } = useArtifactUrl();
+
+  const { purgeNow } = usePurgeableSession(() => {
+    loadRequestIdRef.current += 1;
+    exportRequestIdRef.current += 1;
+    clearExportOutput();
+    setFileName('');
+    setSourceBytes(null);
+    setPages([]);
+    setSelectedPageId(null);
+    setActivePreviewUrl(null);
+    setAnnotations([]);
+    setAnnotationHistory([]);
+    setIsLoadingDoc(false);
+    setIsExporting(false);
+    setErrorMessage('');
+  });
+
+  const handlePurgeNow = () => {
+    purgeNow();
+    setDataClearedNotice(true);
+  };
 
   const selectedPage = useMemo(
     () => pages.find((p) => p.id === selectedPageId) ?? pages[0] ?? null,
@@ -131,6 +162,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     const requestId = ++loadRequestIdRef.current;
     setIsLoadingDoc(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearExportOutput();
 
     try {
@@ -153,7 +185,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal memuat dokumen PDF ke editor.'
+          : te.loadFailed
       );
     } finally {
       if (isMountedRef.current && loadRequestIdRef.current === requestId) {
@@ -174,7 +206,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membaca berkas PDF.'
+        err instanceof Error ? err.message : t.common.readFileFailed
       );
     }
   };
@@ -182,6 +214,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const handleCreateSample = async () => {
     setIsLoadingDoc(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     try {
       const sample = await container.createSamplePdfUseCase.execute('laporan');
       if (!isMountedRef.current) {
@@ -193,7 +226,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh PDF.'
+        err instanceof Error ? err.message : t.common.createSampleFailed
       );
       setIsLoadingDoc(false);
     }
@@ -245,7 +278,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       sourcePageIndex: null,
       rotation: 0,
       thumbnailDataUrl: null,
-      label: `Halaman Kosong`,
+      label: te.blankPageLabel,
     };
     setPages((prev) => [...prev, newPage]);
     setSelectedPageId(newPage.id);
@@ -283,9 +316,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       height: tool === 'highlight' ? 0.032 : undefined,
       text:
         tool === 'text'
-          ? draftText.trim() || 'Catatan Editorial'
+          ? draftText.trim() || te.defaultDraftText
           : tool === 'signature'
-          ? draftSignature.trim() || 'LokiDocument'
+          ? draftSignature.trim() || DEFAULT_SIGNATURE_PLACEHOLDER
           : undefined,
       fontSize: tool === 'text' ? draftFontSize : undefined,
       color:
@@ -362,7 +395,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal mengekspor dokumen PDF hasil suntingan.'
+          : te.exportFailed
       );
     } finally {
       if (isMountedRef.current && exportRequestIdRef.current === requestId) {
@@ -382,7 +415,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   return (
     <section
       id="panel-editor"
-      aria-label="Editor PDF"
+      aria-label={te.heading}
       className="workspace-panel"
     >
       <div className="tool-page-header tool-page-header--split">
@@ -393,7 +426,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               className="btn-ghost tool-page-back"
               onClick={onBackHome}
             >
-              &larr; Semua Alat
+              &larr; {t.common.backToAllTools}
             </button>
           )}
           <div className="tool-page-title-row">
@@ -401,11 +434,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               <ToolIcon id="editor" />
             </div>
             <div>
-              <h1 className="workspace-title">Editor PDF</h1>
-              <p className="workspace-desc">
-                Susun ulang halaman, putar orientasi, sisipkan halaman kosong, lalu
-                tambahkan teks, sorotan, dan tanda tangan sebelum mengekspor PDF baru.
-              </p>
+              <h1 className="workspace-title">{te.heading}</h1>
+              <p className="workspace-desc">{te.subtitle}</p>
             </div>
           </div>
         </div>
@@ -431,7 +461,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             onClick={() => fileInputRef.current?.click()}
             disabled={isLoadingDoc || isExporting}
           >
-            Buka Berkas PDF
+            {te.openPdfButton}
           </button>
           <button
             type="button"
@@ -439,10 +469,28 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             onClick={() => void handleCreateSample()}
             disabled={isLoadingDoc || isExporting}
           >
-            Buat PDF Contoh Nyata
+            {t.common.createSamplePdf}
           </button>
+          {sourceBytes && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={handlePurgeNow}
+              disabled={isLoadingDoc || isExporting}
+            >
+              {t.privacy.deleteDataNow}
+            </button>
+          )}
         </div>
       </div>
+
+      <PrivacyNotice variant="local" onNavigate={onNavigate} />
+
+      {dataClearedNotice && !sourceBytes && (
+        <div className="state-panel" role="status" aria-live="polite">
+          <p className="control-help">{t.privacy.dataClearedNotice}</p>
+        </div>
+      )}
 
       {errorMessage && (
         <div className="status-banner status-banner--error" role="alert">
@@ -453,8 +501,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       {isLoadingDoc && (
         <GeneralLoader
           variant="panel"
-          title="Merender Halaman PDF"
-          subtitle="Menyiapkan pratinjau halaman dan struktur dokumen untuk penyuntingan..."
+          title={te.loadingTitle}
+          subtitle={te.loadingSubtitle}
           motionPaused={motionPaused}
         />
       )}
@@ -463,11 +511,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         <div className="surface-pane stage-pane">
           <div className="dropzone">
             <div className="dropzone-info">
-              <span className="dropzone-title">Belum Ada PDF di Editor</span>
-              <span className="dropzone-hint">
-                Muat berkas PDF dari perangkat Anda atau buat dokumen contoh tiga
-                halaman untuk langsung mencoba seluruh alat editor.
-              </span>
+              <span className="dropzone-title">{te.emptyTitle}</span>
+              <span className="dropzone-hint">{te.emptyHint}</span>
             </div>
             <div className="dropzone-actions">
               <button
@@ -475,14 +520,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 className="btn-primary"
                 onClick={() => fileInputRef.current?.click()}
               >
-                Pilih Berkas PDF
+                {te.pickPdfButton}
               </button>
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={() => void handleCreateSample()}
               >
-                Buat PDF Contoh Nyata
+                {t.common.createSamplePdf}
               </button>
             </div>
           </div>
@@ -491,15 +536,17 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
       {!isLoadingDoc && sourceBytes && selectedPage && (
         <div className="editor-grid">
-          <aside className="surface-pane page-rail" aria-label="Daftar halaman PDF">
+          <aside className="surface-pane page-rail" aria-label={te.pageListAria}>
             <div className="rail-header">
-              <span className="control-label">Halaman ({pages.length})</span>
+              <span className="control-label">
+                {fmt(te.pagesHeader, { count: pages.length })}
+              </span>
               <button
                 type="button"
                 className="chip-btn"
                 onClick={handleAddBlankPage}
               >
-                + Kosong
+                {te.addBlankButton}
               </button>
             </div>
 
@@ -523,7 +570,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                       {page.thumbnailDataUrl ? (
                         <img
                           src={page.thumbnailDataUrl}
-                          alt={`Pratinjau ${page.label}`}
+                          alt={fmt(te.previewAlt, { label: page.label })}
                           className="page-mini-sheet-img"
                         />
                       ) : (
@@ -535,7 +582,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                         {index + 1}. {page.label}
                       </span>
                       <span className="page-thumb-rot">
-                        Rotasi {page.rotation}&deg;
+                        {fmt(te.rotationLabel, { deg: page.rotation })}
                       </span>
                     </div>
                   </button>
@@ -544,8 +591,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      title="Putar 90 derajat"
-                      aria-label={`Putar halaman ${index + 1}`}
+                      title={te.rotateTitle}
+                      aria-label={fmt(te.rotateAria, { num: index + 1 })}
                       onClick={() => handleRotatePage(page.id)}
                     >
                       &#8635;
@@ -553,8 +600,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      title="Geser ke atas"
-                      aria-label={`Geser halaman ${index + 1} ke atas`}
+                      title={te.moveUpTitle}
+                      aria-label={fmt(te.moveUpAria, { num: index + 1 })}
                       disabled={index === 0}
                       onClick={() => handleMovePage(index, -1)}
                     >
@@ -563,8 +610,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      title="Geser ke bawah"
-                      aria-label={`Geser halaman ${index + 1} ke bawah`}
+                      title={te.moveDownTitle}
+                      aria-label={fmt(te.moveDownAria, { num: index + 1 })}
                       disabled={index === pages.length - 1}
                       onClick={() => handleMovePage(index, 1)}
                     >
@@ -573,8 +620,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      title="Hapus halaman"
-                      aria-label={`Hapus halaman ${index + 1}`}
+                      title={te.deleteTitle}
+                      aria-label={fmt(te.deleteAria, { num: index + 1 })}
                       disabled={pages.length <= 1}
                       onClick={() => handleDeletePage(page.id)}
                     >
@@ -588,14 +635,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
           <div className="surface-pane canvas-pane">
             <div className="editor-toolbar">
-              <div className="tool-group" role="group" aria-label="Alat anotasi">
+              <div className="tool-group" role="group" aria-label={te.toolsAria}>
                 <button
                   type="button"
                   className="tool-btn"
                   aria-pressed={tool === 'select'}
                   onClick={() => setTool('select')}
                 >
-                  Pilih
+                  {te.toolSelect}
                 </button>
                 <button
                   type="button"
@@ -603,7 +650,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   aria-pressed={tool === 'text'}
                   onClick={() => setTool('text')}
                 >
-                  Tambah Teks
+                  {te.toolText}
                 </button>
                 <button
                   type="button"
@@ -611,7 +658,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   aria-pressed={tool === 'highlight'}
                   onClick={() => setTool('highlight')}
                 >
-                  Sorot
+                  {te.toolHighlight}
                 </button>
                 <button
                   type="button"
@@ -619,7 +666,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   aria-pressed={tool === 'signature'}
                   onClick={() => setTool('signature')}
                 >
-                  Tanda Tangan
+                  {te.toolSignature}
                 </button>
               </div>
 
@@ -627,7 +674,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 <button
                   type="button"
                   className="mini-action-btn"
-                  aria-label="Perkecil kanvas"
+                  aria-label={te.zoomOutAria}
                   onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.15) * 100) / 100))}
                 >
                   &minus;
@@ -636,7 +683,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 <button
                   type="button"
                   className="mini-action-btn"
-                  aria-label="Perbesar kanvas"
+                  aria-label={te.zoomInAria}
                   onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.15) * 100) / 100))}
                 >
                   +
@@ -647,7 +694,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   disabled={annotationHistory.length === 0}
                   onClick={handleUndo}
                 >
-                  Urungkan
+                  {te.undoButton}
                 </button>
                 <button
                   type="button"
@@ -655,7 +702,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   disabled={currentPageAnnotations.length === 0}
                   onClick={handleClearPageAnnotations}
                 >
-                  Bersihkan
+                  {te.clearPageButton}
                 </button>
               </div>
             </div>
@@ -677,15 +724,15 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   activePreviewUrl ? (
                     <img
                       src={activePreviewUrl}
-                      alt={`Kanvas ${selectedPage.label}`}
+                      alt={fmt(te.canvasAlt, { label: selectedPage.label })}
                       className="pdf-page-canvas-img"
                     />
                   ) : isPreviewLoading ? (
                     <div className="pdf-blank-placeholder">
                       <GeneralLoader
                         variant="inline"
-                        title="Merender Pratinjau"
-                        subtitle="Menyiapkan kanvas halaman..."
+                        title={te.previewLoadingTitle}
+                        subtitle={te.previewLoadingSubtitle}
                         motionPaused={motionPaused}
                       />
                     </div>
@@ -696,8 +743,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   )
                 ) : (
                   <div className="pdf-blank-placeholder">
-                    <span>Halaman Kosong A4</span>
-                    <span>Klik dengan alat Teks, Sorot, atau Tanda Tangan</span>
+                    <span>{te.blankPageCanvasTitle}</span>
+                    <span>{te.blankPageCanvasHint}</span>
                   </div>
                 )}
 
@@ -716,7 +763,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                           <input
                             type="text"
                             className={`annotation-text annotation-color--${ann.color ?? 'ink'}`}
-                            aria-label="Teks anotasi"
+                            aria-label={te.annotationTextAria}
                             value={ann.text ?? ''}
                             style={{ fontSize: `${ann.fontSize ?? 13}px` }}
                             onChange={(e) =>
@@ -728,21 +775,21 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                           <div
                             className={`annotation-highlight annotation-highlight--${ann.highlightColor ?? 'amber'}`}
                             style={{ opacity: Math.min(1, (ann.opacity ?? 0.42) + 0.35) }}
-                            aria-label="Sorotan"
+                            aria-label={te.annotationHighlightAria}
                           />
                         )}
                         {ann.type === 'signature' && (
                           <div
                             className={`annotation-signature annotation-color--${ann.color ?? 'navy'}`}
                           >
-                            {ann.text || 'LokiDocument'}
+                            {ann.text || DEFAULT_SIGNATURE_PLACEHOLDER}
                           </div>
                         )}
                         <button
                           type="button"
                           className="annotation-remove-btn"
-                          title="Hapus anotasi"
-                          aria-label="Hapus anotasi"
+                          title={te.removeAnnotationAria}
+                          aria-label={te.removeAnnotationAria}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleRemoveAnnotation(ann.id);
@@ -758,14 +805,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             </div>
           </div>
 
-          <aside className="surface-pane inspector-pane" aria-label="Inspektor alat">
+          <aside className="surface-pane inspector-pane" aria-label={te.inspectorAria}>
             <div className="control-group">
-              <span className="control-label">Dokumen Aktif</span>
+              <span className="control-label">{t.common.activeDocument}</span>
               <span className="active-file-name" title={fileName}>
                 {fileName}
               </span>
               <span className="active-file-specs">
-                {pages.length} halaman | {annotations.length} anotasi
+                {fmt(te.docStats, { pages: pages.length, annotations: annotations.length })}
               </span>
             </div>
 
@@ -774,7 +821,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             {tool === 'text' && (
               <div className="control-group">
                 <label className="control-label" htmlFor="editor-draft-text">
-                  Teks Catatan Baru
+                  {te.draftTextLabel}
                 </label>
                 <input
                   id="editor-draft-text"
@@ -784,7 +831,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   onChange={(e) => setDraftText(e.target.value)}
                 />
                 <label className="control-label" htmlFor="editor-font-size">
-                  Ukuran Huruf ({draftFontSize} pt)
+                  {fmt(te.fontSizeLabel, { size: draftFontSize })}
                 </label>
                 <input
                   id="editor-font-size"
@@ -795,47 +842,44 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   value={draftFontSize}
                   onChange={(e) => setDraftFontSize(Number(e.target.value))}
                 />
-                <span className="control-label">Warna Tinta Teks</span>
-                <div className="swatch-grid" role="group" aria-label="Warna tinta teks">
-                  {INK_SWATCHES.map((sw) => (
+                <span className="control-label">{te.textInkColorLabel}</span>
+                <div className="swatch-grid" role="group" aria-label={te.textInkColorAria}>
+                  {INK_SWATCH_IDS.map((id) => (
                     <button
-                      key={sw.id}
+                      key={id}
                       type="button"
                       className="swatch-btn"
-                      aria-pressed={draftTextColor === sw.id}
-                      onClick={() => setDraftTextColor(sw.id)}
+                      aria-pressed={draftTextColor === id}
+                      onClick={() => setDraftTextColor(id)}
                     >
-                      <span className={`swatch-dot swatch-dot--${sw.id}`} aria-hidden="true" />
-                      <span>{sw.label}</span>
+                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
+                      <span>{te.inkColors[id]}</span>
                     </button>
                   ))}
                 </div>
-                <p className="control-help">
-                  Klik area mana saja pada halaman di kanvas untuk menempatkan catatan
-                  teks.
-                </p>
+                <p className="control-help">{te.textToolHelp}</p>
               </div>
             )}
 
             {tool === 'highlight' && (
               <div className="control-group">
-                <span className="control-label">Warna Sorotan</span>
-                <div className="swatch-grid" role="group" aria-label="Warna sorotan">
-                  {HIGHLIGHT_SWATCHES.map((sw) => (
+                <span className="control-label">{te.highlightColorLabel}</span>
+                <div className="swatch-grid" role="group" aria-label={te.highlightColorAria}>
+                  {HIGHLIGHT_SWATCH_IDS.map((id) => (
                     <button
-                      key={sw.id}
+                      key={id}
                       type="button"
                       className="swatch-btn"
-                      aria-pressed={draftHighlightColor === sw.id}
-                      onClick={() => setDraftHighlightColor(sw.id)}
+                      aria-pressed={draftHighlightColor === id}
+                      onClick={() => setDraftHighlightColor(id)}
                     >
-                      <span className={`swatch-dot swatch-dot--${sw.id}`} aria-hidden="true" />
-                      <span>{sw.label}</span>
+                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
+                      <span>{te.highlightColors[id]}</span>
                     </button>
                   ))}
                 </div>
                 <label className="control-label" htmlFor="editor-highlight-opacity">
-                  Opasitas ({Math.round(draftHighlightOpacity * 100)}%)
+                  {fmt(te.opacityLabel, { percent: Math.round(draftHighlightOpacity * 100) })}
                 </label>
                 <input
                   id="editor-highlight-opacity"
@@ -846,17 +890,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   value={Math.round(draftHighlightOpacity * 100)}
                   onChange={(e) => setDraftHighlightOpacity(Number(e.target.value) / 100)}
                 />
-                <p className="control-help">
-                  Klik langsung pada baris teks di kanvas untuk menempelkan pita sorotan
-                  transparan.
-                </p>
+                <p className="control-help">{te.highlightToolHelp}</p>
               </div>
             )}
 
             {tool === 'signature' && (
               <div className="control-group">
                 <label className="control-label" htmlFor="editor-signature-text">
-                  Nama Tanda Tangan
+                  {te.signatureNameLabel}
                 </label>
                 <input
                   id="editor-signature-text"
@@ -865,35 +906,29 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   value={draftSignature}
                   onChange={(e) => setDraftSignature(e.target.value)}
                 />
-                <span className="control-label">Warna Tinta Tanda Tangan</span>
-                <div className="swatch-grid" role="group" aria-label="Warna tinta tanda tangan">
-                  {INK_SWATCHES.map((sw) => (
+                <span className="control-label">{te.signatureInkColorLabel}</span>
+                <div className="swatch-grid" role="group" aria-label={te.signatureInkColorAria}>
+                  {INK_SWATCH_IDS.map((id) => (
                     <button
-                      key={sw.id}
+                      key={id}
                       type="button"
                       className="swatch-btn"
-                      aria-pressed={draftSignatureColor === sw.id}
-                      onClick={() => setDraftSignatureColor(sw.id)}
+                      aria-pressed={draftSignatureColor === id}
+                      onClick={() => setDraftSignatureColor(id)}
                     >
-                      <span className={`swatch-dot swatch-dot--${sw.id}`} aria-hidden="true" />
-                      <span>{sw.label}</span>
+                      <span className={`swatch-dot swatch-dot--${id}`} aria-hidden="true" />
+                      <span>{te.inkColors[id]}</span>
                     </button>
                   ))}
                 </div>
-                <p className="control-help">
-                  Klik area halaman di kanvas untuk membubuhkan tanda tangan miring
-                  beserta garis bawah.
-                </p>
+                <p className="control-help">{te.signatureToolHelp}</p>
               </div>
             )}
 
             {tool === 'select' && (
               <div className="control-group">
-                <span className="control-label">Mode Pilih &amp; Inspeksi</span>
-                <p className="control-help">
-                  Pilih alat Tambah Teks, Sorot, atau Tanda Tangan pada bilah atas
-                  untuk memberi anotasi langsung ke halaman PDF.
-                </p>
+                <span className="control-label">{te.selectModeTitle}</span>
+                <p className="control-help">{te.selectModeHelp}</p>
               </div>
             )}
 
@@ -902,8 +937,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             {isExporting && (
               <GeneralLoader
                 variant="inline"
-                title="Mengekspor PDF"
-                subtitle="Menyimpan halaman dan seluruh anotasi ke berkas baru..."
+                title={te.exportingTitle}
+                subtitle={te.exportingSubtitle}
                 motionPaused={motionPaused}
               />
             )}
@@ -914,7 +949,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               disabled={isExporting}
               onClick={() => void handleExportPdf()}
             >
-              {isExporting ? 'Mengekspor PDF...' : 'Ekspor PDF'}
+              {isExporting ? te.exportingButton : te.exportButton}
             </button>
 
             {exportedArtifact && exportUrl && (
@@ -924,21 +959,29 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 aria-live="polite"
               >
                 <div className="state-heading-row">
-                  <span className="control-label">PDF Siap Diunduh</span>
+                  <span className="control-label">{te.readyTitle}</span>
                   <span className="state-metric">
                     {formatBytes(exportedArtifact.sizeBytes)}
                   </span>
                 </div>
                 <span className="active-file-specs">
-                  {exportedArtifact.fileName} ({exportedArtifact.pageCount} halaman)
+                  {exportedArtifact.fileName} ({exportedArtifact.pageCount} {t.common.pages})
                 </span>
                 <a
                   href={exportUrl}
                   download={exportedArtifact.fileName}
                   className="btn-primary download-link"
                 >
-                  Unduh Hasil Suntingan
+                  {te.downloadEditedButton}
                 </a>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
+                </button>
+                <PrivacyNotice variant="done" onNavigate={onNavigate} />
               </div>
             )}
           </aside>

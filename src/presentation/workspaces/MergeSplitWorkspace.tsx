@@ -3,15 +3,19 @@ import type { DocumentInput, SplitResult } from '@/domain/entities/Document';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
+import { fmt, useI18n } from '../i18n/I18nContext';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
 interface MergeSplitWorkspaceProps {
   mode: 'merge' | 'split';
   motionPaused: boolean;
   onBackHome?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 interface QueuedPdfItem {
@@ -19,11 +23,20 @@ interface QueuedPdfItem {
   pageCount: number;
 }
 
+const MERGE_FORMAT_LABEL = 'PDF';
+const SPLIT_FORMAT_LABEL = 'PDF / ZIP';
+
 export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   mode,
   motionPaused,
   onBackHome,
+  onNavigate,
 }) => {
+  const { t } = useI18n();
+  const tm = t.mergeSplit.merge;
+  const ts = t.mergeSplit.split;
+  const tmc = t.mergeSplit.common;
+
   const mergeInputRef = useRef<HTMLInputElement>(null);
   const splitInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -32,9 +45,10 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [dataClearedNotice, setDataClearedNotice] = useState(false);
 
   const [mergeQueue, setMergeQueue] = useState<QueuedPdfItem[]>([]);
-  const [mergeOutputName, setMergeOutputName] = useState('LokiDocument-Gabungan.pdf');
+  const [mergeOutputName, setMergeOutputName] = useState(() => tm.defaultOutputName);
   const {
     artifact: mergeArtifact,
     url: mergeDownloadUrl,
@@ -50,6 +64,18 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     setBundle: setSplitBundle,
     clear: clearSplitOutput,
   } = useArtifactBundleUrls<SplitResult>();
+
+  const { purgeNow } = usePurgeableSession(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    clearMergeOutput();
+    clearSplitOutput();
+    setMergeQueue([]);
+    setSplitSource(null);
+    setErrorMessage('');
+    setIsProcessing(false);
+    setIsLoadingFiles(false);
+  });
 
   useEffect(() => {
     return () => {
@@ -69,6 +95,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     }
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearMergeOutput();
 
     try {
@@ -83,7 +110,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal membaca salah satu berkas PDF.'
+          : tm.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -93,6 +120,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   const handleAddSamplePair = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearMergeOutput();
 
     try {
@@ -107,7 +135,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       ]);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat contoh PDF.'
+        err instanceof Error ? err.message : t.common.createSampleFailed
       );
     } finally {
       setIsLoadingFiles(false);
@@ -145,13 +173,14 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     try {
       const artifact = await container.mergePdfUseCase.execute(
         mergeQueue.map((item) => item.doc),
-        mergeOutputName.trim() || 'LokiDocument-Gabungan.pdf',
+        mergeOutputName.trim() || tm.defaultOutputName,
         controller.signal
       );
       if (controller.signal.aborted) {
         return;
       }
       setMergeArtifact(artifact);
+      setMergeQueue([]);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
@@ -159,7 +188,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal menggabungkan antrean PDF.'
+          : tm.mergeError
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -172,6 +201,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   const handleLoadSplitFile = async (file: File) => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearSplitOutput();
 
     try {
@@ -185,7 +215,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal memuat berkas PDF untuk dipisahkan.'
+          : ts.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -195,6 +225,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   const handleLoadSplitSample = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearSplitOutput();
 
     try {
@@ -204,7 +235,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       setSplitRangeInput(pageCount >= 3 ? '1-2, 3' : `1-${pageCount}`);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh PDF.'
+        err instanceof Error ? err.message : t.common.createSampleFailed
       );
     } finally {
       setIsLoadingFiles(false);
@@ -233,6 +264,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         return;
       }
       setSplitBundle(result);
+      setSplitSource(null);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
@@ -240,7 +272,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal memisahkan halaman PDF.'
+          : ts.splitError
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -251,14 +283,13 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
   };
 
   const handleResetActive = () => {
-    setErrorMessage('');
-    if (mode === 'merge') {
-      clearMergeOutput();
-      setMergeQueue([]);
-    } else {
-      clearSplitOutput();
-      setSplitSource(null);
-    }
+    setDataClearedNotice(false);
+    purgeNow();
+  };
+
+  const handlePurgeNow = () => {
+    purgeNow();
+    setDataClearedNotice(true);
   };
 
   const totalMergePages = useMemo(
@@ -276,11 +307,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     ((mode === 'merge' && mergeQueue.length === 0) ||
       (mode === 'split' && !splitSource));
 
-  const pageHeading = mode === 'merge' ? 'Gabung PDF' : 'Pisah Halaman PDF';
-  const pageSubtitle =
-    mode === 'merge'
-      ? 'Atur urutan beberapa berkas PDF dan satukan menjadi satu dokumen bundel utuh langsung di peramban Anda.'
-      : 'Ekstrak rentang halaman tertentu dari berkas PDF menjadi dokumen terpisah atau arsip ZIP secara lokal.';
+  const pageHeading = mode === 'merge' ? tm.heading : ts.heading;
+  const pageSubtitle = mode === 'merge' ? tm.subtitle : ts.subtitle;
 
   return (
     <section
@@ -295,7 +323,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             className="btn-ghost tool-page-back"
             onClick={onBackHome}
           >
-            &larr; Semua Alat
+            &larr; {t.common.backToAllTools}
           </button>
         )}
         <div className="tool-page-title-row">
@@ -310,6 +338,10 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           </div>
         </div>
       </div>
+
+      {!hasResult && (
+        <PrivacyNotice variant="local" onNavigate={onNavigate} />
+      )}
 
       {mode === 'merge' ? (
         <input
@@ -349,12 +381,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={
-              mode === 'merge'
-                ? 'Menggabungkan Berkas PDF'
-                : 'Memisahkan Halaman PDF'
-            }
-            subtitle="Menyalin dan menyusun struktur halaman PDF secara lokal di peramban..."
+            title={mode === 'merge' ? tm.loaderTitle : ts.loaderTitle}
+            subtitle={tmc.processingSubtitle}
             onCancel={handleCancelProcessing}
             motionPaused={motionPaused}
           />
@@ -372,20 +400,24 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke antrean penggabungan"
-                title="Kembali ke pengaturan"
-                onClick={clearMergeOutput}
+                aria-label={tm.backAria}
+                title={t.common.backToSettings}
+                onClick={handleResetActive}
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">Selesai</span>
+              <span className="workflow-result-badge">{t.common.done}</span>
             </div>
 
             <div className="workflow-result-body">
-              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <h2 className="workflow-result-title">{t.common.documentReadyToDownload}</h2>
               <p className="workflow-result-summary">
-                <strong>{mergeArtifact.fileName}</strong> ({mergeArtifact.pageCount}{' '}
-                halaman gabungan | {formatBytes(mergeArtifact.sizeBytes)})
+                <strong>{mergeArtifact.fileName}</strong> (
+                {fmt(tm.resultSummary, {
+                  pages: mergeArtifact.pageCount,
+                  size: formatBytes(mergeArtifact.sizeBytes),
+                })}
+                )
               </p>
 
               <div className="workflow-result-actions">
@@ -394,7 +426,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                   download={mergeArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {mergeArtifact.fileName}
+                  {fmt(t.common.downloadFile, { name: mergeArtifact.fileName })}
                 </a>
               </div>
 
@@ -404,7 +436,14 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleResetActive}
                 >
-                  Gabungkan Berkas Lain
+                  {tm.anotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 {onBackHome && (
                   <button
@@ -412,10 +451,12 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     className="btn-ghost"
                     onClick={onBackHome}
                   >
-                    Kembali ke Beranda
+                    {t.common.backToHome}
                   </button>
                 )}
               </div>
+
+              <PrivacyNotice variant="done" onNavigate={onNavigate} />
             </div>
           </div>
         </div>
@@ -432,21 +473,24 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan pemisahan"
-                title="Kembali ke pengaturan"
-                onClick={clearSplitOutput}
+                aria-label={ts.backAria}
+                title={t.common.backToSettings}
+                onClick={handleResetActive}
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">Selesai</span>
+              <span className="workflow-result-badge">{t.common.done}</span>
             </div>
 
             <div className="workflow-result-body">
-              <h2 className="workflow-result-title">Dokumen Anda siap diunduh</h2>
+              <h2 className="workflow-result-title">{t.common.documentReadyToDownload}</h2>
               <p className="workflow-result-summary">
                 <strong>{splitResult.primaryArtifact.fileName}</strong> (
-                {splitResult.individualArtifacts.length} berkas keluaran |{' '}
-                {formatBytes(splitResult.primaryArtifact.sizeBytes)})
+                {fmt(ts.resultSummary, {
+                  count: splitResult.individualArtifacts.length,
+                  size: formatBytes(splitResult.primaryArtifact.sizeBytes),
+                })}
+                )
               </p>
 
               <div className="workflow-result-actions">
@@ -455,7 +499,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                   download={splitResult.primaryArtifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {splitResult.primaryArtifact.fileName}
+                  {fmt(t.common.downloadFile, { name: splitResult.primaryArtifact.fileName })}
                 </a>
               </div>
 
@@ -465,7 +509,14 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleResetActive}
                 >
-                  Pisahkan Berkas Lain
+                  {ts.anotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 {onBackHome && (
                   <button
@@ -473,10 +524,12 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     className="btn-ghost"
                     onClick={onBackHome}
                   >
-                    Kembali ke Beranda
+                    {t.common.backToHome}
                   </button>
                 )}
               </div>
+
+              <PrivacyNotice variant="done" onNavigate={onNavigate} />
             </div>
 
             {splitResult.individualArtifacts.length > 1 && (
@@ -486,7 +539,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     <div className="result-row-info">
                       <span className="result-row-name">{art.fileName}</span>
                       <span className="result-row-meta">
-                        {art.pageCount} halaman | {formatBytes(art.sizeBytes)}
+                        {art.pageCount} {t.common.pages} | {formatBytes(art.sizeBytes)}
                       </span>
                     </div>
                     <a
@@ -494,7 +547,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       download={art.fileName}
                       className="btn-secondary download-link"
                     >
-                      Unduh
+                      {t.common.download}
                     </a>
                   </div>
                 ))}
@@ -515,18 +568,12 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
 
           <Stage3D
             mode="empty"
-            formatTag={mode === 'merge' ? 'GABUNG PDF' : 'PISAH PDF'}
-            title={
-              mode === 'merge' ? 'Antrean PDF kosong' : 'Belum ada PDF dipilih'
-            }
-            metaLeft="0 hal"
-            metaRight={mode === 'merge' ? 'PDF' : 'PDF / ZIP'}
-            captionLeft={
-              mode === 'merge'
-                ? 'Tarik beberapa berkas PDF atau pilih dari perangkat'
-                : 'Tarik satu berkas PDF untuk memisahkan rentang halaman'
-            }
-            captionRight="100% Lokal"
+            formatTag={mode === 'merge' ? tm.stageTag : ts.stageTag}
+            title={mode === 'merge' ? tm.emptyTitle : ts.emptyTitle}
+            metaLeft={`0 ${t.common.pagesShort}`}
+            metaRight={mode === 'merge' ? MERGE_FORMAT_LABEL : SPLIT_FORMAT_LABEL}
+            captionLeft={mode === 'merge' ? tm.emptyCaption : ts.emptyCaption}
+            captionRight={t.common.localOnly}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -550,8 +597,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
           {isLoadingFiles ? (
             <GeneralLoader
               variant="panel"
-              title="Memuat Struktur PDF"
-              subtitle="Membaca jumlah halaman dan menyiapkan antrean lokal..."
+              title={tmc.loadingTitle}
+              subtitle={tmc.loadingSubtitle}
               motionPaused={motionPaused}
             />
           ) : (
@@ -576,14 +623,10 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             >
               <div className="dropzone-info">
                 <span className="dropzone-title">
-                  {mode === 'merge'
-                    ? 'Pilih Berkas PDF untuk Digabungkan'
-                    : 'Pilih Berkas PDF untuk Dipisahkan'}
+                  {mode === 'merge' ? tm.dropTitle : ts.dropTitle}
                 </span>
                 <span className="dropzone-hint">
-                  {mode === 'merge'
-                    ? 'Tambahkan minimal 2 berkas PDF untuk menyusun satu bundel utuh.'
-                    : 'Muat PDF lalu tentukan rentang halaman seperti 1-2, 3.'}
+                  {mode === 'merge' ? tm.dropHint : ts.dropHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -596,7 +639,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       : splitInputRef.current?.click()
                   }
                 >
-                  {mode === 'merge' ? 'Pilih Berkas PDF' : 'Pilih PDF'}
+                  {mode === 'merge' ? tm.pickButton : ts.pickButton}
                 </button>
                 <button
                   type="button"
@@ -607,18 +650,22 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       : void handleLoadSplitSample()
                   }
                 >
-                  {mode === 'merge'
-                    ? 'Tambah Contoh PDF'
-                    : 'Buat PDF Contoh Nyata'}
+                  {mode === 'merge' ? tm.sampleButton : ts.sampleButton}
                 </button>
               </div>
+            </div>
+          )}
+
+          {dataClearedNotice && (
+            <div className="state-panel" role="status" aria-live="polite">
+              <p className="control-help">{t.privacy.dataClearedNotice}</p>
             </div>
           )}
 
           {errorMessage && (
             <div className="state-panel state-panel--error" role="alert">
               <div className="state-heading-row">
-                <h3 className="state-title">Periksa Masukan Anda</h3>
+                <h3 className="state-title">{t.common.checkYourInput}</h3>
               </div>
               <p className="control-help">{errorMessage}</p>
             </div>
@@ -632,23 +679,23 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             {mode === 'merge' ? (
               <Stage3D
                 mode="folio"
-                formatTag="GABUNG PDF"
-                title={`${mergeQueue.length} berkas dalam antrean`}
-                metaLeft={`${totalMergePages} hal`}
-                metaRight="PDF"
-                captionLeft="Susun urutan berkas di panel kanan sebelum menggabungkan"
-                captionRight={`${mergeQueue.length} berkas`}
+                formatTag={tm.stageTag}
+                title={fmt(tm.queueStageTitle, { count: mergeQueue.length })}
+                metaLeft={`${totalMergePages} ${t.common.pagesShort}`}
+                metaRight={MERGE_FORMAT_LABEL}
+                captionLeft={tm.queueStageCaption}
+                captionRight={`${mergeQueue.length} ${t.common.files}`}
                 motionPaused={motionPaused}
               />
             ) : (
               <Stage3D
                 mode="fan"
-                formatTag="PISAH PDF"
+                formatTag={ts.stageTag}
                 title={splitSource?.doc.name ?? ''}
-                metaLeft={`${splitSource?.pageCount ?? 0} hal`}
+                metaLeft={`${splitSource?.pageCount ?? 0} ${t.common.pagesShort}`}
                 metaRight={splitRangeInput || '-'}
-                captionLeft="Masukkan rentang halaman dipisahkan tanda koma (contoh: 1-2, 3)"
-                captionRight="PDF / ZIP"
+                captionLeft={ts.stageCaption}
+                captionRight={SPLIT_FORMAT_LABEL}
                 motionPaused={motionPaused}
               />
             )}
@@ -656,8 +703,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             {isLoadingFiles && (
               <GeneralLoader
                 variant="panel"
-                title="Memeriksa Berkas PDF"
-                subtitle="Membaca struktur halaman dokumen secara lokal..."
+                title={tmc.inspectingTitle}
+                subtitle={tmc.inspectingSubtitle}
                 motionPaused={motionPaused}
               />
             )}
@@ -665,7 +712,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -678,10 +725,10 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                 <div className="dropzone">
                   <div className="dropzone-info">
                     <span className="dropzone-title">
-                      Antrean Penggabungan ({mergeQueue.length})
+                      {fmt(tm.queueCountTitle, { count: mergeQueue.length })}
                     </span>
                     <span className="dropzone-hint">
-                      Total {totalMergePages} halaman siap disatukan.
+                      {fmt(tm.queueHint, { pages: totalMergePages })}
                     </span>
                   </div>
                   <div className="dropzone-actions">
@@ -691,7 +738,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       disabled={isLoadingFiles}
                       onClick={() => mergeInputRef.current?.click()}
                     >
-                      + Tambah PDF
+                      {tm.addMoreButton}
                     </button>
                     <button
                       type="button"
@@ -699,7 +746,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       disabled={isLoadingFiles}
                       onClick={handleResetActive}
                     >
-                      Bersihkan
+                      {t.common.clear}
                     </button>
                   </div>
                 </div>
@@ -715,14 +762,14 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                           {item.doc.name}
                         </span>
                         <span className="queue-pages">
-                          {item.pageCount} halaman | {formatBytes(item.doc.sizeBytes)}
+                          {item.pageCount} {t.common.pages} | {formatBytes(item.doc.sizeBytes)}
                         </span>
                       </div>
                       <div className="queue-controls">
                         <button
                           type="button"
                           className="mini-action-btn"
-                          aria-label={`Naikkan ${item.doc.name}`}
+                          aria-label={fmt(t.common.moveUpAria, { name: item.doc.name })}
                           disabled={idx === 0}
                           onClick={() => handleMoveQueueItem(idx, -1)}
                         >
@@ -731,7 +778,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                         <button
                           type="button"
                           className="mini-action-btn"
-                          aria-label={`Turunkan ${item.doc.name}`}
+                          aria-label={fmt(t.common.moveDownAria, { name: item.doc.name })}
                           disabled={idx === mergeQueue.length - 1}
                           onClick={() => handleMoveQueueItem(idx, 1)}
                         >
@@ -740,7 +787,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                         <button
                           type="button"
                           className="mini-action-btn"
-                          aria-label={`Hapus ${item.doc.name}`}
+                          aria-label={fmt(t.common.removeItemAria, { name: item.doc.name })}
                           onClick={() => handleRemoveQueueItem(item.doc.id)}
                         >
                           &times;
@@ -752,7 +799,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
 
                 <div className="control-group">
                   <label className="control-label" htmlFor="merge-output-name">
-                    Nama Berkas Keluaran
+                    {t.common.outputFileName}
                   </label>
                   <input
                     id="merge-output-name"
@@ -770,7 +817,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     disabled={mergeQueue.length < 2 || isLoadingFiles}
                     onClick={() => void handleExecuteMerge()}
                   >
-                    Gabungkan PDF
+                    {tm.actionButton}
                   </button>
                 </div>
               </>
@@ -782,7 +829,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       {splitSource?.doc.name}
                     </span>
                     <span className="active-file-specs">
-                      {splitSource?.pageCount} halaman |{' '}
+                      {splitSource?.pageCount} {t.common.pages} |{' '}
                       {splitSource ? formatBytes(splitSource.doc.sizeBytes) : ''}
                     </span>
                   </div>
@@ -793,33 +840,33 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                       disabled={isLoadingFiles}
                       onClick={() => splitInputRef.current?.click()}
                     >
-                      Ganti PDF
+                      {ts.replaceButton}
                     </button>
                     <button
                       type="button"
                       className="btn-ghost"
                       onClick={handleResetActive}
                     >
-                      Bersihkan
+                      {t.common.clear}
                     </button>
                   </div>
                 </div>
 
                 <div className="control-group">
                   <label className="control-label" htmlFor="split-range-input">
-                    Rentang Halaman
+                    {ts.rangeLabel}
                   </label>
                   <input
                     id="split-range-input"
                     type="text"
                     className="text-input"
-                    placeholder="Contoh: 1-2, 3"
+                    placeholder={ts.rangePlaceholder}
                     value={splitRangeInput}
                     onChange={(e) => setSplitRangeInput(e.target.value)}
                   />
                   <p className="control-help">
-                    Pisahkan setiap berkas keluaran dengan koma. Contoh:{' '}
-                    <code>1-2, 3</code> menghasilkan 2 berkas PDF terpisah.
+                    {ts.rangeHelpPrefix}{' '}
+                    <code>1-2, 3</code> {ts.rangeHelpSuffix}
                   </p>
                 </div>
 
@@ -830,7 +877,7 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
                     disabled={!splitSource || !splitRangeInput.trim() || isLoadingFiles}
                     onClick={() => void handleExecuteSplit()}
                   >
-                    Pisahkan Halaman
+                    {ts.actionButton}
                   </button>
                 </div>
               </>

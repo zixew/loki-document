@@ -23,10 +23,22 @@ export type ToolIconId =
   | 'excel-merge'
   | 'compress-pdf'
   | 'compress-image'
+  | 'compress-word'
+  | 'compress-excel'
+  | 'video-compress'
+  | 'video-convert'
+  | 'video-trim'
+  | 'video-to-audio'
+  | 'video-to-gif'
+  | 'video-mute'
+  | 'video-transform'
+  | 'video-merge'
+  | 'audio-compress'
   | 'cat-pdf'
   | 'cat-word'
   | 'cat-excel'
   | 'cat-gambar'
+  | 'cat-video'
   | 'cat-youtube';
 
 interface ToolIconProps {
@@ -801,6 +813,310 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ id, className }) => {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+        </svg>
+      );
+
+    case 'compress-word':
+      return (
+        <svg {...shared}>
+          <path
+            d="M8.5 5.5h10l5 5v15a1.5 1.5 0 0 1-1.5 1.5H8.5A1.5 1.5 0 0 1 7 25.5v-18.5A1.5 1.5 0 0 1 8.5 5.5Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M18.5 5.5v5h5" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+          <path
+            d="M11 13.5l1.3 5 1.7-3.4 1.7 3.4 1.3-5"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M2.5 16h3.5M4.5 14l2 2-2 2M29.5 16H26M27.5 14l-2 2 2 2"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'compress-excel':
+      return (
+        <svg {...shared}>
+          <rect
+            x="6.5"
+            y="6"
+            width="19"
+            height="20"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M6.5 12h19M6.5 18h19M14.5 6v20"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <rect x="8" y="7.5" width="5" height="3" rx="0.4" fill="currentColor" opacity="0.28" />
+          <path
+            d="M2.5 16h3.2M4.2 14l1.8 2-1.8 2M29.5 16h-3.2M27.8 14l-1.8 2 1.8 2"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'video-compress':
+      return (
+        <svg {...shared}>
+          <rect
+            x="6.5"
+            y="7.5"
+            width="19"
+            height="17"
+            rx="2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path d="M14 12.8l5.5 3.2-5.5 3.2v-6.4Z" fill="currentColor" />
+          <path
+            d="M2.5 16h3.2M4.2 14l1.8 2-1.8 2M29.5 16h-3.2M27.8 14l-1.8 2 1.8 2"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'video-convert':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="6.5"
+            width="15"
+            height="12"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path d="M10.5 10l4 2.5-4 2.5v-5Z" fill="currentColor" />
+          <rect
+            x="12.5"
+            y="14.5"
+            width="15"
+            height="12"
+            rx="2"
+            fill="var(--bg-surface)"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M22.5 7.5a5 5 0 0 1 4 4M26.5 9.5v2h-2M9.5 25a5 5 0 0 1-4-4M5.5 23v-2h2"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path d="M18.5 18l4 2.5-4 2.5v-5Z" fill="currentColor" />
+        </svg>
+      );
+
+    case 'video-trim':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="8"
+            width="23"
+            height="16"
+            rx="2.2"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M10 8v16M22 8v16"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <rect x="10" y="8" width="12" height="16" fill="currentColor" opacity="0.16" />
+          <path
+            d="M7.2 13v6M24.8 13v6M16 4.5v3.5M16 24v3.5"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'video-to-audio':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="6.5"
+            width="14.5"
+            height="13.5"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          />
+          <path d="M10.2 10.6l4.4 2.7-4.4 2.7v-5.4Z" fill="currentColor" />
+          <path
+            d="M20.5 23.5a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.45 2.5 1V13l7-1.8v9.3a2.5 2.5 0 1 1-2.5-2.5c.9 0 1.7.45 2.5 1"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'video-to-gif':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4.5"
+            y="6.5"
+            width="23"
+            height="19"
+            rx="2.8"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M11.5 13h-2a1.8 1.8 0 0 0-1.8 1.8v2.4A1.8 1.8 0 0 0 9.5 19h2v-2.6h-1.6M15.8 13v6M19.5 19v-6h3.8M19.5 16h2.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'video-mute':
+      return (
+        <svg {...shared}>
+          <path
+            d="M5.5 13h4.5l5.5-4.5v15L10 19H5.5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M20 12.5l6.5 7M26.5 12.5l-6.5 7"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+
+    case 'video-transform':
+      return (
+        <svg {...shared}>
+          <rect
+            x="8"
+            y="9.5"
+            width="16"
+            height="13"
+            rx="2"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M16 9.5v13"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeDasharray="2 2"
+          />
+          <path
+            d="M11.5 5.5a9.5 9.5 0 0 1 11.8 2.2M23.5 4.8v3.2h-3.2M20.5 26.5a9.5 9.5 0 0 1-11.8-2.2M8.5 27.2V24h3.2"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'video-merge':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="5"
+            width="10.5"
+            height="11.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path d="M8.2 8.7l3 2.1-3 2.1V8.7Z" fill="currentColor" />
+          <rect
+            x="17.5"
+            y="5"
+            width="10.5"
+            height="11.5"
+            rx="1.8"
+            stroke="currentColor"
+            strokeWidth="1.65"
+          />
+          <path d="M21.7 8.7l3 2.1-3 2.1V8.7Z" fill="currentColor" />
+          <path
+            d="M9.25 16.5v3.5L16 23l6.75-3v-3.5M16 23v4.5M13.5 25l2.5 2.5 2.5-2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'audio-compress':
+      return (
+        <svg {...shared}>
+          <path
+            d="M9 14v4M12.5 10.5v11M16 7.5v17M19.5 10.5v11M23 14v4"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+          />
+          <path
+            d="M2.5 16h3.5M4.4 13.8L6.5 16l-2.1 2.2M29.5 16H26M27.6 13.8L25.5 16l2.1 2.2"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'cat-video':
+      return (
+        <svg {...shared}>
+          <rect
+            x="4"
+            y="6.5"
+            width="24"
+            height="19"
+            rx="3"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <path
+            d="M4 11h24M9.5 6.5L12 11M16 6.5L18.5 11M22.5 6.5L25 11"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          />
+          <path d="M13.8 14.5l6.2 3.6-6.2 3.6v-7.2Z" fill="currentColor" />
         </svg>
       );
 

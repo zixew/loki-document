@@ -59,6 +59,16 @@ describe('Compression Suite (Domain, CompressFilesUseCase, Catalog)', () => {
       expect(largerStats.compressedBytes).toBe(620);
       expect(largerStats.savedBytes).toBe(0);
     });
+
+    it('populates targetSizeBytes and targetSizeMet when targetSizeBytes is provided', () => {
+      const met = calculateCompressionStats(5000, 1800, 2048);
+      expect(met.targetSizeBytes).toBe(2048);
+      expect(met.targetSizeMet).toBe(true);
+
+      const missed = calculateCompressionStats(5000, 2500, 2048);
+      expect(missed.targetSizeBytes).toBe(2048);
+      expect(missed.targetSizeMet).toBe(false);
+    });
   });
 
   describe('PDF Compression (real pdf-lib structure mode + raster pipeline)', () => {
@@ -194,6 +204,110 @@ describe('Compression Suite (Domain, CompressFilesUseCase, Catalog)', () => {
       );
       expect(result.stats.savedPercent).toBeGreaterThan(50);
     });
+
+    it('stops after structure mode when targetSizeKb is already met', async () => {
+      const compressSpy = vi.fn(async () => new Uint8Array(1500));
+      const stubPdf: IPdfEngine = {
+        getPageCount: () => Promise.resolve(1),
+        extractTextPerPage: vi.fn(),
+        extractPositionedTextPerPage: vi.fn(),
+        renderPageToImage: vi.fn(),
+        renderPageThumbnail: vi.fn(),
+        imagesToPdf: vi.fn(),
+        textToPdf: vi.fn(),
+        tablesToPdf: vi.fn(),
+        applyEditsAndExport: vi.fn(),
+        mergePdfs: vi.fn(),
+        splitPdf: vi.fn(),
+        compressPdf: compressSpy,
+      };
+
+      const useCase = new CompressFilesUseCase(stubPdf, realPdf, archiveEngine);
+      const result = await useCase.compressPdf(
+        makeDoc('ringkas.pdf', 'application/pdf', new Uint8Array(4000)),
+        {
+          preset: 'low',
+          ...PDF_COMPRESSION_PRESETS.low,
+          targetSizeKb: 2,
+        }
+      );
+
+      expect(compressSpy).toHaveBeenCalledTimes(1);
+      expect(result.usedEngineMode).toBe('structure');
+      expect(result.stats.targetSizeBytes).toBe(2048);
+      expect(result.stats.targetSizeMet).toBe(true);
+    });
+
+    it('steps through raster presets for targetSizeKb, stops early on hit, and keeps smallest on miss', async () => {
+      const sizesByDpi: Record<number, number> = {
+        150: 4000,
+        120: 1800,
+        96: 1200,
+        72: 900,
+      };
+      const compressSpy = vi.fn(async (_b, opts: PdfCompressionOptions) => {
+        const size = opts.engineMode === 'structure' ? 5000 : (sizesByDpi[opts.dpi] ?? 3000);
+        return new Uint8Array(size);
+      });
+      const stubPdf: IPdfEngine = {
+        getPageCount: () => Promise.resolve(1),
+        extractTextPerPage: vi.fn(),
+        extractPositionedTextPerPage: vi.fn(),
+        renderPageToImage: vi.fn(),
+        renderPageThumbnail: vi.fn(),
+        imagesToPdf: vi.fn(),
+        textToPdf: vi.fn(),
+        tablesToPdf: vi.fn(),
+        applyEditsAndExport: vi.fn(),
+        mergePdfs: vi.fn(),
+        splitPdf: vi.fn(),
+        compressPdf: compressSpy,
+      };
+
+      const useCase = new CompressFilesUseCase(stubPdf, realPdf, archiveEngine);
+      const hit = await useCase.compressPdf(
+        makeDoc('besar.pdf', 'application/pdf', new Uint8Array(6000)),
+        {
+          preset: 'recommended',
+          ...PDF_COMPRESSION_PRESETS.recommended,
+          targetSizeKb: 2,
+        }
+      );
+
+      expect(compressSpy).toHaveBeenCalledTimes(2);
+      expect(compressSpy.mock.calls[0][1].dpi).toBe(150);
+      expect(compressSpy.mock.calls[0][1].jpegQuality).toBe(0.75);
+      expect(compressSpy.mock.calls[1][1].dpi).toBe(120);
+      expect(compressSpy.mock.calls[1][1].jpegQuality).toBe(0.58);
+      expect(hit.stats.targetSizeMet).toBe(true);
+      expect(hit.artifact.sizeBytes).toBe(1800);
+
+      compressSpy.mockClear();
+      const miss = await useCase.compressPdf(
+        makeDoc('besar.pdf', 'application/pdf', new Uint8Array(6000)),
+        {
+          preset: 'recommended',
+          ...PDF_COMPRESSION_PRESETS.recommended,
+          targetSizeKb: 0.5,
+        }
+      );
+
+      expect(compressSpy).toHaveBeenCalledTimes(4);
+      expect(miss.stats.targetSizeBytes).toBe(512);
+      expect(miss.stats.targetSizeMet).toBe(false);
+      expect(miss.artifact.sizeBytes).toBe(900);
+
+      await expect(
+        useCase.compressPdf(
+          makeDoc('besar.pdf', 'application/pdf', new Uint8Array(1000)),
+          {
+            preset: 'recommended',
+            ...PDF_COMPRESSION_PRESETS.recommended,
+            targetSizeKb: 0,
+          }
+        )
+      ).rejects.toThrow(InvalidFileError);
+    });
   });
 
   describe('Image Batch Compression (single file vs multi-file ZIP)', () => {
@@ -269,6 +383,64 @@ describe('Compression Suite (Domain, CompressFilesUseCase, Catalog)', () => {
       ]);
     });
 
+    it('switches PNG to webp and binary-searches quality to meet targetSizeKb, stepping down dimensions if needed', async () => {
+      const seenOpts: ImageCompressionOptions[] = [];
+      const dynamicCompressor: IImageCompressor = {
+        compressImage: vi.fn(async (_img, opts) => {
+          seenOpts.push(opts);
+          const dimFactor =
+            opts.resizePreset === '800' ? 0.35 : opts.resizePreset === '1280' ? 0.6 : 1;
+          const bytesLen = Math.round(5000 * opts.quality * dimFactor);
+          const ext = opts.outputFormat === 'original' ? 'png' : opts.outputFormat;
+          return {
+            bytes: new Uint8Array(bytesLen),
+            mimeType: ext === 'webp' ? 'image/webp' : 'image/jpeg',
+            extension: ext,
+            width: opts.resizePreset === '800' ? 800 : opts.resizePreset === '1280' ? 1280 : 1920,
+            height: 600,
+          };
+        }),
+      };
+
+      const useCase = new CompressFilesUseCase(realPdf, dynamicCompressor, archiveEngine);
+      const fit = await useCase.compressImages(
+        [makeDoc('grafik.png', 'image/png', new Uint8Array(5000))],
+        {
+          outputFormat: 'png',
+          quality: 0.9,
+          resizePreset: 'original',
+          lockAspectRatio: true,
+          grayscale: false,
+          targetSizeKb: 2,
+        }
+      );
+
+      expect(seenOpts.every((o) => o.outputFormat === 'webp')).toBe(true);
+      expect(fit.primaryArtifact.fileName).toBe('grafik-kompres.webp');
+      expect(fit.items[0].stats.targetSizeBytes).toBe(2048);
+      expect(fit.items[0].stats.targetSizeMet).toBe(true);
+      expect(fit.items[0].artifact.sizeBytes).toBeLessThanOrEqual(2048);
+
+      seenOpts.length = 0;
+      const stepped = await useCase.compressImages(
+        [makeDoc('besar.jpg', 'image/jpeg', new Uint8Array(5000))],
+        {
+          outputFormat: 'jpg',
+          quality: 0.9,
+          resizePreset: 'original',
+          lockAspectRatio: true,
+          grayscale: false,
+          targetSizeKb: 0.4,
+        }
+      );
+
+      expect(seenOpts.some((o) => o.resizePreset === '1280')).toBe(true);
+      expect(seenOpts.some((o) => o.resizePreset === '800')).toBe(true);
+      expect(stepped.items[0].stats.targetSizeBytes).toBe(410);
+      expect(stepped.items[0].stats.targetSizeMet).toBe(true);
+      expect(stepped.totalStats.targetSizeMet).toBe(true);
+    });
+
     it('rejects empty inputs, unsupported formats, and aborted signals cleanly', async () => {
       const useCase = new CompressFilesUseCase(
         realPdf,
@@ -308,12 +480,19 @@ describe('Compression Suite (Domain, CompressFilesUseCase, Catalog)', () => {
   });
 
   describe('Tool Catalog Integrity', () => {
-    it('registers Kompres PDF (9 PDF tools) and Kompres Gambar (5 Gambar tools) for 22 tools total', () => {
-      expect(TOOL_CATALOG).toHaveLength(22);
+    it('registers all compression and video tools for 33 tools total', () => {
+      expect(TOOL_CATALOG).toHaveLength(33);
       expect(getToolsByCategory('pdf')).toHaveLength(9);
       expect(getToolsByCategory('gambar')).toHaveLength(5);
+      expect(getToolsByCategory('word')).toHaveLength(7);
+      expect(getToolsByCategory('excel')).toHaveLength(6);
+      expect(getToolsByCategory('video')).toHaveLength(9);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-pdf')).toBe(true);
       expect(TOOL_CATALOG.some((t) => t.path === '/kompres-gambar')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/kompres-word')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/kompres-excel')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/kompres-video')).toBe(true);
+      expect(TOOL_CATALOG.some((t) => t.path === '/kompres-audio')).toBe(true);
     });
   });
 });

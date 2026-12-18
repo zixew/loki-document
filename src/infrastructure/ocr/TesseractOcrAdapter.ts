@@ -7,6 +7,24 @@ import type {
 import { CancelledError, ConversionFailedError } from '@/domain/errors/DomainError';
 import type { IOcrEngine } from '@/domain/ports/Engines';
 
+/**
+ * OCR runtime files are copied into public/ocr by scripts/copy-ocr-assets.mjs,
+ * so the worker, wasm core and language data never come from a third-party CDN.
+ */
+function resolveOcrPaths(): { workerPath: string; corePath: string; langPath: string } {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'http://localhost';
+  const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+  const root = `${origin}${base}ocr`;
+  return {
+    workerPath: `${root}/worker.min.js`,
+    corePath: `${root}/core`,
+    langPath: `${root}/lang`,
+  };
+}
+
 function readPngSize(bytes: Uint8Array): { width: number; height: number } | null {
   if (
     bytes.length >= 24 &&
@@ -58,6 +76,7 @@ export class TesseractOcrAdapter implements IOcrEngine {
     }
 
     const worker = await createWorker(language, 1, {
+      ...resolveOcrPaths(),
       logger: (message) => {
         if (message.status === 'recognizing text' && typeof message.progress === 'number') {
           onProgress?.(Math.max(0, Math.min(1, message.progress)));

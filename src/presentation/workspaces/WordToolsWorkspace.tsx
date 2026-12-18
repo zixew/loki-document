@@ -4,9 +4,12 @@ import type { WordExportTarget } from '@/domain/entities/OfficeTools';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
+import { fmt, useI18n } from '../i18n/I18nContext';
 import type { WordToolMode } from '../routing/routes';
 import {
   formatBytes,
@@ -53,6 +56,7 @@ interface WordToolsWorkspaceProps {
   mode: WordToolMode;
   motionPaused: boolean;
   onBackCategory: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 const SAMPLE_MARKDOWN = `# Laporan Ringkas Redaksi Kuartal I
@@ -71,78 +75,54 @@ Dokumen ini disusun menggunakan format Markdown di studio lokal LokiDocument unt
 | Riset & Data | 4 | 4 | Selesai |
 | Tata Letak | 4 | 4 | Selesai |`;
 
-interface ModeMeta {
-  iconId: ToolIconId;
-  heading: string;
-  subtitle: string;
-  stageTag: string;
-  loaderTitle: string;
-  loaderSubtitle: string;
-}
-
-const MODE_META: Record<WordToolMode, ModeMeta> = {
-  merge: {
-    iconId: 'word-merge',
-    heading: 'Gabung Word (.docx)',
-    subtitle:
-      'Susun urutan beberapa berkas Word (.docx) dan gabungkan menjadi satu dokumen utuh di peramban Anda.',
-    stageTag: 'GABUNG DOCX',
-    loaderTitle: 'Menggabungkan Berkas Word',
-    loaderSubtitle:
-      'Menyatukan isi paragraf, gaya, dan struktur dokumen .docx secara lokal...',
-  },
-  'to-text': {
-    iconId: 'word-to-text',
-    heading: 'Word ke Teks / Markdown',
-    subtitle:
-      'Ekstrak isi berkas Word (.docx) menjadi teks polos (.txt) atau Markdown (.md) lengkap dengan hitungan kata.',
-    stageTag: 'DOCX KE TEKS',
-    loaderTitle: 'Mengekstrak Isi Dokumen Word',
-    loaderSubtitle:
-      'Membaca struktur paragraf dan memformat keluaran teks secara lokal...',
-  },
-  'to-html': {
-    iconId: 'word-to-html',
-    heading: 'Word ke HTML',
-    subtitle:
-      'Konversi dokumen Word (.docx) menjadi berkas HTML mandiri yang bersih dengan pratinjau langsung.',
-    stageTag: 'DOCX KE HTML',
-    loaderTitle: 'Mengonversi Word ke HTML',
-    loaderSubtitle:
-      'Menerjemahkan judul, daftar, dan tabel Word menjadi markup HTML mandiri...',
-  },
-  'from-markdown': {
-    iconId: 'text-to-word',
-    heading: 'Teks / Markdown ke Word',
-    subtitle:
-      'Tulis atau unggah Markdown dengan judul, daftar, dan tabel lalu hasilkan berkas Word (.docx) siap sunting.',
-    stageTag: 'MD KE DOCX',
-    loaderTitle: 'Membuat Dokumen Word (.docx)',
-    loaderSubtitle:
-      'Menyusun paragraf, judul, daftar, dan tabel ke format OpenXML secara lokal...',
-  },
+const MODE_ICON: Record<WordToolMode, ToolIconId> = {
+  merge: 'word-merge',
+  'to-text': 'word-to-text',
+  'to-html': 'word-to-html',
+  'from-markdown': 'text-to-word',
 };
+
+const FORMAT_BADGE = {
+  docx: 'DOCX',
+  html: 'HTML',
+  txtMd: 'TXT / MD',
+  md: 'MD',
+  txt: 'TXT',
+} as const;
 
 export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   mode,
   motionPaused,
   onBackCategory,
+  onNavigate,
 }) => {
+  const { t } = useI18n();
+  const tw = t.wordTools;
+  const modeCopy =
+    mode === 'merge'
+      ? tw.merge
+      : mode === 'to-text'
+        ? tw.toText
+        : mode === 'to-html'
+          ? tw.toHtml
+          : tw.fromMarkdown;
+  const iconId = MODE_ICON[mode];
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const meta = MODE_META[mode];
 
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [dataClearedNotice, setDataClearedNotice] = useState(false);
   const [copiedPreview, setCopiedPreview] = useState(false);
 
   const [mergeQueue, setMergeQueue] = useState<DocumentInput[]>([]);
   const [insertPageBreaks, setInsertPageBreaks] = useState(true);
   const [mergeOutputName, setMergeOutputName] = useState(
-    'LokiDocument-Gabungan.docx'
+    () => tw.merge.defaultOutputName
   );
 
   const [sourceDoc, setSourceDoc] = useState<DocumentInput | null>(null);
@@ -163,6 +143,24 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     setArtifact,
     clear: clearOutput,
   } = useArtifactUrl();
+
+  const { purgeNow } = usePurgeableSession(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    clearOutput();
+    setPreviewText('');
+    setWordCount(0);
+    setCharCount(0);
+    setCopiedPreview(false);
+    setMergeQueue([]);
+    setSourceDoc(null);
+    setErrorMessage('');
+    setIsProcessing(false);
+    setIsLoadingFiles(false);
+    if (mode === 'from-markdown') {
+      setMarkdownText('');
+    }
+  });
 
   useEffect(() => {
     return () => {
@@ -209,12 +207,15 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     const unsupported = arr.filter((file) => !isDocxFile(file));
     if (unsupported.length > 0) {
       setErrorMessage(
-        `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. Gunakan berkas Word (.docx).`
+        fmt(tw.unsupportedError, {
+          names: unsupported.map((f) => f.name).join(', '),
+        })
       );
       return;
     }
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -226,9 +227,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setMergeQueue((prev) => [...prev, ...added]);
     } catch (err) {
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membaca salah satu berkas Word (.docx).'
+        err instanceof DomainError ? err.message : tw.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -238,6 +237,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   const handleAddSampleMergePair = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -265,7 +265,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setMergeQueue((prev) => [...prev, first, second]);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh Word.'
+        err instanceof Error ? err.message : tw.sampleError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -293,13 +293,12 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
 
   const handleLoadSingleDocx = async (file: File) => {
     if (!isDocxFile(file)) {
-      setErrorMessage(
-        `Format berkas "${file.name}" tidak didukung. Gunakan berkas Word (.docx).`
-      );
+      setErrorMessage(fmt(tw.unsupportedSingleError, { name: file.name }));
       return;
     }
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -307,9 +306,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setSourceDoc(doc);
     } catch (err) {
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membaca berkas Word (.docx).'
+        err instanceof DomainError ? err.message : tw.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -319,6 +316,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   const handleLoadSampleSingleDocx = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -326,7 +324,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setSourceDoc(sample);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh Word.'
+        err instanceof Error ? err.message : tw.sampleError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -336,6 +334,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   const handleLoadMarkdownFile = async (file: File) => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -346,7 +345,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         setDocTitle(base);
       }
     } catch {
-      setErrorMessage('Gagal membaca berkas teks atau Markdown.');
+      setErrorMessage(tw.readTextError);
     } finally {
       setIsLoadingFiles(false);
     }
@@ -364,7 +363,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     try {
       const output = await container.wordToolsUseCase.mergeDocx(
         mergeQueue,
-        mergeOutputName.trim() || 'LokiDocument-Gabungan.docx',
+        mergeOutputName.trim() || tw.merge.defaultOutputName,
         insertPageBreaks,
         controller.signal
       );
@@ -372,14 +371,13 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         return;
       }
       setArtifact(output);
+      setMergeQueue([]);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal menggabungkan berkas Word.'
+        err instanceof DomainError ? err.message : tw.merge.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -414,6 +412,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setPreviewText(res.previewText);
       setWordCount(res.wordCount);
       setCharCount(res.charCount);
+      setSourceDoc(null);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
@@ -421,7 +420,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
       setErrorMessage(
         err instanceof DomainError
           ? err.message
-          : 'Gagal mengekstrak isi berkas Word.'
+          : target === 'html'
+            ? tw.toHtml.error
+            : tw.toText.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -442,7 +443,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
 
     try {
       const output = await container.wordToolsUseCase.markdownToWord(
-        docTitle.trim() || 'Dokumen-Markdown',
+        docTitle.trim() || tw.fromMarkdown.defaultTitle,
         markdownText,
         controller.signal
       );
@@ -455,9 +456,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membuat dokumen Word dari Markdown.'
+        err instanceof DomainError ? err.message : tw.fromMarkdown.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -485,6 +484,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   };
 
   const handleResetAll = () => {
+    setDataClearedNotice(false);
     setErrorMessage('');
     clearResultAndPreview();
     if (mode === 'merge') {
@@ -492,6 +492,11 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
     } else if (mode === 'to-text' || mode === 'to-html') {
       setSourceDoc(null);
     }
+  };
+
+  const handlePurgeNow = () => {
+    purgeNow();
+    setDataClearedNotice(true);
   };
 
   const hasResult = Boolean(artifact && downloadUrl);
@@ -509,7 +514,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
   return (
     <section
       id={`panel-word-${mode}`}
-      aria-label={meta.heading}
+      aria-label={modeCopy.heading}
       className="workspace-panel"
     >
       <header className="tool-page-header">
@@ -518,18 +523,22 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
           className="icon-btn tool-page-back"
           onClick={handleBackClick}
         >
-          &larr; Kategori Word
+          &larr; {tw.backLabel}
         </a>
         <div className="tool-page-title-row">
           <div className="tool-icon-frame tool-page-icon-frame tool-icon-frame--word">
-            <ToolIcon id={meta.iconId} />
+            <ToolIcon id={iconId} />
           </div>
           <div>
-            <h1 className="workspace-title">{meta.heading}</h1>
-            <p className="workspace-desc">{meta.subtitle}</p>
+            <h1 className="workspace-title">{modeCopy.heading}</h1>
+            <p className="workspace-desc">{modeCopy.subtitle}</p>
           </div>
         </div>
       </header>
+
+      {!hasResult && (
+        <PrivacyNotice variant="local" onNavigate={onNavigate} />
+      )}
 
       <input
         ref={fileInputRef}
@@ -558,8 +567,8 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={meta.loaderTitle}
-            subtitle={meta.loaderSubtitle}
+            title={modeCopy.loaderTitle}
+            subtitle={modeCopy.loaderSubtitle}
             onCancel={handleCancelProcessing}
             motionPaused={motionPaused}
           />
@@ -577,25 +586,29 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan"
-                title="Kembali ke pengaturan"
-                onClick={clearResultAndPreview}
+                aria-label={t.common.backToSettings}
+                title={t.common.backToSettings}
+                onClick={
+                  mode === 'from-markdown'
+                    ? clearResultAndPreview
+                    : handleResetAll
+                }
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">Selesai</span>
+              <span className="workflow-result-badge">{t.common.done}</span>
             </div>
 
             <div className="workflow-result-body">
               <h2 className="workflow-result-title">
-                Berkas Anda siap diunduh
+                {t.common.fileReadyToDownload}
               </h2>
               <p className="workflow-result-summary">
                 <strong>{artifact.fileName}</strong> (
                 {mode === 'merge'
-                  ? `${artifact.pageCount} dokumen digabung | `
+                  ? fmt(tw.merge.resultSummary, { count: artifact.pageCount })
                   : mode === 'to-text' || mode === 'to-html'
-                    ? `${wordCount} kata | ${charCount} karakter | `
+                    ? fmt(tw.toText.resultSummary, { words: wordCount, chars: charCount })
                     : ''}
                 {formatBytes(artifact.sizeBytes)})
               </p>
@@ -606,7 +619,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   download={artifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {artifact.fileName}
+                  {fmt(t.common.downloadFile, { name: artifact.fileName })}
                 </a>
                 {previewText && (
                   <button
@@ -614,7 +627,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     className="btn-secondary"
                     onClick={() => void handleCopyPreview()}
                   >
-                    {copiedPreview ? 'Tersalin ke Papan Klip' : 'Salin Hasil'}
+                    {copiedPreview ? t.common.copiedToClipboard : tw.copyResultButton}
                   </button>
                 )}
               </div>
@@ -630,17 +643,26 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   }
                 >
                   {mode === 'from-markdown'
-                    ? 'Sunting Teks Lagi'
-                    : 'Proses Berkas Lain'}
+                    ? tw.editAgainButton
+                    : tw.processAnotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={onBackCategory}
                 >
-                  Kembali ke Kategori Word
+                  {tw.backToCategoryButton}
                 </button>
               </div>
+
+              <PrivacyNotice variant="done" onNavigate={onNavigate} />
             </div>
 
             {previewText && (
@@ -648,14 +670,14 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 <div className="office-preview-header">
                   <span className="control-label">
                     {mode === 'to-html'
-                      ? 'Pratinjau Keluaran HTML'
-                      : 'Pratinjau Teks Hasil Ekstraksi'}
+                      ? tw.toHtml.previewTitle
+                      : tw.toText.previewTitle}
                   </span>
                   {mode === 'to-html' && (
                     <div
                       className="youtube-audio-mode"
                       role="group"
-                      aria-label="Mode Pratinjau HTML"
+                      aria-label={tw.toHtml.previewModeAria}
                     >
                       <button
                         type="button"
@@ -663,7 +685,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                         aria-pressed={htmlPreviewTab === 'rendered'}
                         onClick={() => setHtmlPreviewTab('rendered')}
                       >
-                        Pratinjau Halaman
+                        {tw.toHtml.renderedTab}
                       </button>
                       <button
                         type="button"
@@ -671,7 +693,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                         aria-pressed={htmlPreviewTab === 'source'}
                         onClick={() => setHtmlPreviewTab('source')}
                       >
-                        Sumber HTML
+                        {tw.toHtml.sourceTab}
                       </button>
                     </div>
                   )}
@@ -681,7 +703,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   <iframe
                     sandbox=""
                     srcDoc={previewText}
-                    title="Pratinjau Dokumen HTML"
+                    title={tw.toHtml.iframeTitle}
                     className="office-html-iframe"
                   />
                 ) : (
@@ -697,33 +719,37 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
         <div className="workflow-upload-stage surface-pane">
           <div className="workflow-upload-head">
             <div className="workflow-upload-pill">
-              <ToolIcon id={meta.iconId} className="workflow-upload-icon" />
-              <span>{meta.heading}</span>
+              <ToolIcon id={iconId} className="workflow-upload-icon" />
+              <span>{modeCopy.heading}</span>
             </div>
           </div>
 
           <Stage3D
             mode="empty"
-            formatTag={meta.stageTag}
+            formatTag={modeCopy.stageTag}
             title={
               mode === 'merge'
-                ? 'Antrean Word kosong'
-                : 'Belum ada berkas Word dipilih'
+                ? tw.merge.emptyTitle
+                : mode === 'to-html'
+                  ? tw.toHtml.emptyTitle
+                  : tw.toText.emptyTitle
             }
-            metaLeft={mode === 'merge' ? '0 berkas' : 'DOCX'}
+            metaLeft={mode === 'merge' ? `0 ${t.common.files}` : FORMAT_BADGE.docx}
             metaRight={
               mode === 'to-html'
-                ? 'HTML'
+                ? FORMAT_BADGE.html
                 : mode === 'to-text'
-                  ? 'TXT / MD'
-                  : 'DOCX'
+                  ? FORMAT_BADGE.txtMd
+                  : FORMAT_BADGE.docx
             }
             captionLeft={
               mode === 'merge'
-                ? 'Tarik beberapa berkas .docx atau pilih dari perangkat'
-                : 'Tarik satu berkas Word (.docx) untuk diproses secara lokal'
+                ? tw.merge.emptyCaption
+                : mode === 'to-html'
+                  ? tw.toHtml.emptyCaption
+                  : tw.toText.emptyCaption
             }
-            captionRight="100% Lokal"
+            captionRight={t.common.localOnly}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -747,8 +773,8 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
           {isLoadingFiles ? (
             <GeneralLoader
               variant="panel"
-              title="Memuat Berkas Word"
-              subtitle="Menyiapkan dokumen .docx secara lokal di peramban..."
+              title={tw.loadingTitle}
+              subtitle={tw.loadingSubtitle}
               motionPaused={motionPaused}
             />
           ) : (
@@ -774,13 +800,17 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
               <div className="dropzone-info">
                 <span className="dropzone-title">
                   {mode === 'merge'
-                    ? 'Pilih Berkas Word (.docx) untuk Digabungkan'
-                    : 'Pilih Berkas Word (.docx)'}
+                    ? tw.merge.dropTitle
+                    : mode === 'to-html'
+                      ? tw.toHtml.dropTitle
+                      : tw.toText.dropTitle}
                 </span>
                 <span className="dropzone-hint">
                   {mode === 'merge'
-                    ? 'Tambahkan minimal 2 berkas .docx untuk disatukan menjadi satu dokumen.'
-                    : 'Unggah berkas .docx atau gunakan contoh nyata untuk mencoba langsung.'}
+                    ? tw.merge.dropHint
+                    : mode === 'to-html'
+                      ? tw.toHtml.dropHint
+                      : tw.toText.dropHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -789,7 +819,11 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   className="btn-primary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {mode === 'merge' ? 'Pilih Berkas Word' : 'Pilih Word (.docx)'}
+                  {mode === 'merge'
+                    ? tw.merge.pickButton
+                    : mode === 'to-html'
+                      ? tw.toHtml.pickButton
+                      : tw.toText.pickButton}
                 </button>
                 <button
                   type="button"
@@ -801,17 +835,25 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   }
                 >
                   {mode === 'merge'
-                    ? 'Tambah Contoh Word'
-                    : 'Buat Word Contoh Nyata'}
+                    ? tw.merge.sampleButton
+                    : mode === 'to-html'
+                      ? tw.toHtml.sampleButton
+                      : tw.toText.sampleButton}
                 </button>
               </div>
+            </div>
+          )}
+
+          {dataClearedNotice && (
+            <div className="state-panel" role="status" aria-live="polite">
+              <p className="control-help">{t.privacy.dataClearedNotice}</p>
             </div>
           )}
 
           {errorMessage && (
             <div className="state-panel state-panel--error" role="alert">
               <div className="state-heading-row">
-                <h3 className="state-title">Periksa Masukan Anda</h3>
+                <h3 className="state-title">{t.common.checkYourInput}</h3>
               </div>
               <p className="control-help">{errorMessage}</p>
             </div>
@@ -824,19 +866,23 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
           <div className="surface-pane stage-pane">
             <Stage3D
               mode="folio"
-              formatTag="GABUNG DOCX"
-              title={`${mergeQueue.length} berkas Word dalam antrean`}
-              metaLeft={`${mergeQueue.length} berkas`}
-              metaRight="DOCX"
-              captionLeft="Susun urutan dokumen di panel kanan sebelum digabungkan"
-              captionRight={insertPageBreaks ? 'Dengan Pemisah Halaman' : 'Tanpa Pemisah'}
+              formatTag={tw.merge.stageTag}
+              title={fmt(tw.merge.stageTitle, { count: mergeQueue.length })}
+              metaLeft={`${mergeQueue.length} ${t.common.files}`}
+              metaRight={FORMAT_BADGE.docx}
+              captionLeft={tw.merge.stageCaption}
+              captionRight={
+                insertPageBreaks
+                  ? tw.merge.withPageBreaks
+                  : tw.merge.withoutPageBreaks
+              }
               motionPaused={motionPaused}
             />
 
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -847,11 +893,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
             <div className="dropzone">
               <div className="dropzone-info">
                 <span className="dropzone-title">
-                  Antrean Dokumen Word ({mergeQueue.length})
+                  {fmt(tw.merge.queueTitle, { count: mergeQueue.length })}
                 </span>
-                <span className="dropzone-hint">
-                  Atur urutan dengan tombol naik atau turun sebelum digabungkan.
-                </span>
+                <span className="dropzone-hint">{tw.merge.queueHint}</span>
               </div>
               <div className="dropzone-actions">
                 <button
@@ -860,7 +904,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   disabled={isLoadingFiles}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  + Tambah Word
+                  {tw.merge.addButton}
                 </button>
                 <button
                   type="button"
@@ -868,7 +912,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   disabled={isLoadingFiles}
                   onClick={handleResetAll}
                 >
-                  Bersihkan
+                  {t.common.clear}
                 </button>
               </div>
             </div>
@@ -891,7 +935,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Naikkan ${item.name}`}
+                      aria-label={fmt(t.common.moveUpAria, { name: item.name })}
                       disabled={idx === 0}
                       onClick={() => handleMoveQueueItem(idx, -1)}
                     >
@@ -900,7 +944,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Turunkan ${item.name}`}
+                      aria-label={fmt(t.common.moveDownAria, { name: item.name })}
                       disabled={idx === mergeQueue.length - 1}
                       onClick={() => handleMoveQueueItem(idx, 1)}
                     >
@@ -909,7 +953,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Hapus ${item.name}`}
+                      aria-label={fmt(t.common.removeItemAria, { name: item.name })}
                       onClick={() => handleRemoveQueueItem(item.id)}
                     >
                       &times;
@@ -926,13 +970,13 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   checked={insertPageBreaks}
                   onChange={(e) => setInsertPageBreaks(e.target.checked)}
                 />
-                <span>Sisipkan pemisah halaman antar dokumen</span>
+                <span>{tw.merge.pageBreaksCheckbox}</span>
               </label>
             </div>
 
             <div className="control-group">
               <label className="control-label" htmlFor="word-merge-output-name">
-                Nama Berkas Keluaran
+                {t.common.outputFileName}
               </label>
               <input
                 id="word-merge-output-name"
@@ -950,7 +994,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 disabled={mergeQueue.length < 2 || isLoadingFiles}
                 onClick={() => void handleExecuteMerge()}
               >
-                Gabungkan Word
+                {tw.merge.actionButton}
               </button>
             </div>
           </aside>
@@ -965,25 +1009,29 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
             <div className="surface-pane stage-pane">
               <Stage3D
                 mode="folio"
-                formatTag={meta.stageTag}
+                formatTag={modeCopy.stageTag}
                 title={sourceDoc.name}
                 metaLeft={formatBytes(sourceDoc.sizeBytes)}
                 metaRight={
                   mode === 'to-html'
-                    ? 'HTML'
+                    ? FORMAT_BADGE.html
                     : textTarget === 'md'
-                      ? 'MD'
-                      : 'TXT'
+                      ? FORMAT_BADGE.md
+                      : FORMAT_BADGE.txt
                 }
-                captionLeft="Siap diekstrak langsung di peramban Anda"
-                captionRight="100% Lokal"
+                captionLeft={
+                  mode === 'to-html'
+                    ? tw.toHtml.stageCaption
+                    : tw.toText.stageCaption
+                }
+                captionRight={t.common.localOnly}
                 motionPaused={motionPaused}
               />
 
               {errorMessage && (
                 <div className="state-panel state-panel--error" role="alert">
                   <div className="state-heading-row">
-                    <h3 className="state-title">Periksa Masukan Anda</h3>
+                    <h3 className="state-title">{t.common.checkYourInput}</h3>
                   </div>
                   <p className="control-help">{errorMessage}</p>
                 </div>
@@ -1005,25 +1053,27 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     disabled={isLoadingFiles}
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    Ganti Word
+                    {mode === 'to-html'
+                      ? tw.toHtml.replaceButton
+                      : tw.toText.replaceButton}
                   </button>
                   <button
                     type="button"
                     className="btn-ghost"
                     onClick={handleResetAll}
                   >
-                    Bersihkan
+                    {t.common.clear}
                   </button>
                 </div>
               </div>
 
               {mode === 'to-text' ? (
                 <div className="control-group">
-                  <span className="control-label">Format Keluaran</span>
+                  <span className="control-label">{t.common.outputFormat}</span>
                   <div
                     className="youtube-audio-mode"
                     role="group"
-                    aria-label="Pilih format keluaran teks"
+                    aria-label={tw.toText.formatAria}
                   >
                     <button
                       type="button"
@@ -1031,7 +1081,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                       aria-pressed={textTarget === 'txt'}
                       onClick={() => setTextTarget('txt')}
                     >
-                      Teks Polos (.txt)
+                      {tw.toText.plainText}
                     </button>
                     <button
                       type="button"
@@ -1039,19 +1089,15 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                       aria-pressed={textTarget === 'md'}
                       onClick={() => setTextTarget('md')}
                     >
-                      Markdown (.md)
+                      {tw.toText.markdown}
                     </button>
                   </div>
-                  <p className="control-help">
-                    Pilih Markdown (.md) untuk mempertahankan struktur judul, daftar, dan tabel.
-                  </p>
+                  <p className="control-help">{tw.toText.formatHelp}</p>
                 </div>
               ) : (
                 <div className="control-group">
-                  <span className="control-label">Keluaran HTML Mandiri</span>
-                  <p className="control-help">
-                    Menghasilkan satu berkas .html lengkap dengan tipografi editorial yang rapi serta siap dibuka di peramban mana pun.
-                  </p>
+                  <span className="control-label">{tw.toHtml.standaloneLabel}</span>
+                  <p className="control-help">{tw.toHtml.standaloneHelp}</p>
                 </div>
               )}
 
@@ -1066,7 +1112,9 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     )
                   }
                 >
-                  {mode === 'to-html' ? 'Konversi ke HTML' : 'Ekstrak Teks'}
+                  {mode === 'to-html'
+                    ? tw.toHtml.actionButton
+                    : tw.toText.actionButton}
                 </button>
               </div>
             </aside>
@@ -1079,13 +1127,13 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
             <div className="office-editor-toolbar">
               <div className="control-group office-title-field">
                 <label className="control-label" htmlFor="md-doc-title">
-                  Judul / Nama Berkas Word
+                  {tw.fromMarkdown.titleLabel}
                 </label>
                 <input
                   id="md-doc-title"
                   type="text"
                   className="text-input"
-                  placeholder="Laporan-Ringkas"
+                  placeholder={tw.fromMarkdown.titlePlaceholder}
                   value={docTitle}
                   onChange={(e) => setDocTitle(e.target.value)}
                 />
@@ -1096,7 +1144,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Unggah .md / .txt
+                  {tw.fromMarkdown.uploadButton}
                 </button>
                 <button
                   type="button"
@@ -1105,9 +1153,10 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     setMarkdownText(SAMPLE_MARKDOWN);
                     setDocTitle('Laporan-Ringkas-Redaksi');
                     setErrorMessage('');
+                    setDataClearedNotice(false);
                   }}
                 >
-                  Isi Contoh Markdown
+                  {tw.fromMarkdown.sampleButton}
                 </button>
                 <button
                   type="button"
@@ -1117,34 +1166,43 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                     setErrorMessage('');
                   }}
                 >
-                  Kosongkan
+                  {tw.fromMarkdown.emptyButton}
                 </button>
               </div>
             </div>
 
             <div className="control-group">
               <label className="control-label" htmlFor="md-editor-textarea">
-                Isi Teks / Markdown (mendukung # Judul, - Daftar, dan | Tabel |)
+                {tw.fromMarkdown.editorLabel}
               </label>
               <textarea
                 id="md-editor-textarea"
                 className="text-input office-code-textarea"
                 rows={14}
-                placeholder="# Judul Dokumen&#10;&#10;Tulis paragraf, daftar (- item), atau tabel (| Kolom | Nilai |)..."
+                placeholder={tw.fromMarkdown.editorPlaceholder}
                 value={markdownText}
                 onChange={(e) => {
                   setMarkdownText(e.target.value);
                   if (errorMessage) {
                     setErrorMessage('');
                   }
+                  if (dataClearedNotice) {
+                    setDataClearedNotice(false);
+                  }
                 }}
               />
             </div>
 
+            {dataClearedNotice && (
+              <div className="state-panel" role="status" aria-live="polite">
+                <p className="control-help">{t.privacy.dataClearedNotice}</p>
+              </div>
+            )}
+
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -1157,7 +1215,7 @@ export const WordToolsWorkspace: React.FC<WordToolsWorkspaceProps> = ({
                 disabled={!markdownText.trim() || isLoadingFiles}
                 onClick={() => void handleExecuteMarkdownToWord()}
               >
-                Buat Dokumen Word
+                {tw.fromMarkdown.actionButton}
               </button>
             </div>
           </div>

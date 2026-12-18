@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useI18n } from '../i18n/I18nContext';
 import {
   resolveRoute,
   type RouteDefinition,
@@ -27,6 +28,7 @@ export function useRouter(): {
   route: RouteDefinition;
   navigate: (path: RoutePath, options?: { replace?: boolean }) => void;
 } {
+  const { t } = useI18n();
   const [route, setRoute] = useState<RouteDefinition>(getCurrentRoute);
 
   const navigate = useCallback(
@@ -47,11 +49,13 @@ export function useRouter(): {
     []
   );
 
+  const localizedTitle = t.routes[route.path] ?? route.title;
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.title = route.title;
+      document.title = localizedTitle;
     }
-  }, [route.title]);
+  }, [localizedTitle]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

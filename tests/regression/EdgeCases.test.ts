@@ -297,7 +297,7 @@ describe('Regression & Edge Cases', () => {
         })
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh Nyata/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Mulai Konversi/i })).not.toBeDisabled();
       });
@@ -305,17 +305,21 @@ describe('Regression & Edge Cases', () => {
       // First conversion
       fireEvent.click(screen.getByRole('button', { name: /Mulai Konversi/i }));
       await waitFor(() => {
-        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
+        expect(screen.getByText(/Dokumen siap diunduh/i)).toBeTruthy();
       });
 
-      // Second conversion (previously broken because useEffect([downloadUrls]) aborted new controller!)
+      // Second conversion after source bytes were purged on completion
       fireEvent.click(
         screen.getByRole('button', { name: /Kembali ke pengaturan konversi/i })
       );
+      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Mulai Konversi/i })).not.toBeDisabled();
+      });
       fireEvent.click(screen.getByRole('button', { name: /Mulai Konversi/i }));
 
       await waitFor(() => {
-        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
+        expect(screen.getByText(/Dokumen siap diunduh/i)).toBeTruthy();
       });
       expect(executeSpy).toHaveBeenCalledTimes(2);
     });
@@ -327,7 +331,7 @@ describe('Regression & Edge Cases', () => {
           motionPaused: true,
         })
       );
-      const dropzone = screen.getByText(/Pilih Berkas PDF/i).closest('.dropzone')!;
+      const dropzone = screen.getByText(/Pilih File PDF/i).closest('.dropzone')!;
       const badFile = new File(['abc'], 'archive.zip', { type: 'application/zip' });
 
       fireEvent.drop(dropzone, {
@@ -336,7 +340,7 @@ describe('Regression & Edge Cases', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('alert')).toBeTruthy();
-        expect(screen.getByText(/Format berkas tidak didukung/i)).toBeTruthy();
+        expect(screen.getByText(/Format file tidak didukung/i)).toBeTruthy();
       });
     });
 
@@ -367,7 +371,7 @@ describe('Regression & Edge Cases', () => {
       );
 
       render(React.createElement(PdfEditorWorkspace));
-      fireEvent.click(screen.getAllByRole('button', { name: /Buat PDF Contoh Nyata/i })[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: /Buat PDF Contoh/i })[0]);
 
       await waitFor(() => {
         expect(screen.getByText(/Halaman \(2\)/i)).toBeTruthy();
@@ -416,12 +420,12 @@ describe('Regression & Edge Cases', () => {
       // Add sample pair and merge
       fireEvent.click(screen.getByRole('button', { name: /Tambah Contoh PDF/i }));
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Gabungkan PDF/i })).not.toBeDisabled();
+        expect(screen.getByRole('button', { name: /Gabung PDF/i })).not.toBeDisabled();
       });
 
-      fireEvent.click(screen.getByRole('button', { name: /Gabungkan PDF/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Gabung PDF/i }));
       await waitFor(() => {
-        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
+        expect(screen.getByText(/Dokumen siap diunduh/i)).toBeTruthy();
       });
       const mergeUrl = createdUrls[0];
       expect(mergeUrl).toBeDefined();
@@ -433,13 +437,13 @@ describe('Regression & Edge Cases', () => {
           motionPaused: true,
         })
       );
-      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh Nyata/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh/i }));
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Pisahkan Halaman/i })).not.toBeDisabled();
+        expect(screen.getByRole('button', { name: /Pisah Halaman/i })).not.toBeDisabled();
       });
-      fireEvent.click(screen.getByRole('button', { name: /Pisahkan Halaman/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Pisah Halaman/i }));
       await waitFor(() => {
-        expect(screen.getAllByText(/Dokumen Anda siap diunduh/i).length).toBe(2);
+        expect(screen.getAllByText(/Dokumen siap diunduh/i).length).toBe(2);
       });
 
       // Merge URL must NOT have been revoked by Split completing

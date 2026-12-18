@@ -15,6 +15,7 @@ export interface PdfCompressionOptions {
   jpegQuality: number;
   grayscale: boolean;
   stripMetadata: boolean;
+  targetSizeKb?: number;
 }
 
 export const PDF_COMPRESSION_PRESETS: Record<
@@ -56,6 +57,7 @@ export interface ImageCompressionOptions {
   customHeight?: number;
   lockAspectRatio: boolean;
   grayscale: boolean;
+  targetSizeKb?: number;
 }
 
 export interface CompressionStats {
@@ -64,6 +66,8 @@ export interface CompressionStats {
   savedBytes: number;
   savedPercent: number;
   alreadyOptimal: boolean;
+  targetSizeBytes?: number;
+  targetSizeMet?: boolean;
 }
 
 export interface CompressedImageOutput {
@@ -98,10 +102,18 @@ export interface ImageBatchCompressionResult {
 
 export function calculateCompressionStats(
   originalBytes: number,
-  compressedBytes: number
+  compressedBytes: number,
+  targetSizeBytes?: number
 ): CompressionStats {
   const safeOriginal = Math.max(0, Math.round(originalBytes));
   const safeCompressed = Math.max(0, Math.round(compressedBytes));
+  const targetMeta =
+    targetSizeBytes !== undefined && Number.isFinite(targetSizeBytes) && targetSizeBytes > 0
+      ? {
+          targetSizeBytes: Math.round(targetSizeBytes),
+          targetSizeMet: safeCompressed <= Math.round(targetSizeBytes),
+        }
+      : {};
 
   if (safeOriginal === 0) {
     return {
@@ -110,6 +122,7 @@ export function calculateCompressionStats(
       savedBytes: 0,
       savedPercent: 0,
       alreadyOptimal: true,
+      ...targetMeta,
     };
   }
 
@@ -121,6 +134,7 @@ export function calculateCompressionStats(
       savedBytes: 0,
       savedPercent: 0,
       alreadyOptimal: true,
+      ...targetMeta,
     };
   }
 
@@ -131,5 +145,33 @@ export function calculateCompressionStats(
     savedBytes: diff,
     savedPercent,
     alreadyOptimal: false,
+    ...targetMeta,
   };
+}
+
+export type OfficeMaxImageWidth = 'original' | '2000' | '1600' | '1200' | '1080' | '800' | '720';
+
+export type OfficeDocumentKind = 'docx' | 'xlsx';
+
+export interface OfficeCompressionOptions {
+  /** JPEG/WebP quality in percent, 30 to 95. */
+  imageQuality: number;
+  maxImageWidth: OfficeMaxImageWidth;
+  stripMetadata: boolean;
+  removeThumbnail: boolean;
+  targetSizeKb?: number;
+}
+
+export interface OfficeCompressionEngineOutput {
+  bytes: Uint8Array;
+  imagesTotal: number;
+  imagesRecompressed: number;
+}
+
+export interface OfficeCompressionResult {
+  artifact: OutputArtifact;
+  stats: CompressionStats;
+  keptOriginalBytes: boolean;
+  imagesTotal: number;
+  imagesRecompressed: number;
 }

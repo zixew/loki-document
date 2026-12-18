@@ -3,10 +3,13 @@ import { ToolIcon } from '../components/ToolIcons';
 import { ToolMenuCard } from '../components/ToolMenuCard';
 import {
   EXTENSION_CATEGORIES,
+  getCategoryCopy,
+  getToolCopy,
   getToolsByCategory,
   TOOL_CATALOG,
   type ExtensionCategoryItem,
 } from '../data/toolCatalog';
+import { useI18n } from '../i18n/I18nContext';
 import type { RoutePath } from '../routing/routes';
 
 interface DashboardWorkspaceProps {
@@ -27,6 +30,8 @@ const ExtensionCategoryCard: React.FC<ExtensionCategoryCardProps> = ({
   motionPaused,
   onNavigate,
 }) => {
+  const { t } = useI18n();
+  const copy = getCategoryCopy(category.id, t);
   const cardRef = useRef<HTMLAnchorElement>(null);
   const rafIdRef = useRef<number | null>(null);
 
@@ -119,12 +124,14 @@ const ExtensionCategoryCard: React.FC<ExtensionCategoryCardProps> = ({
         <div className={`tool-icon-frame tool-icon-frame--${category.accentToken}`}>
           <ToolIcon id={category.iconId} />
         </div>
-        <span className="category-tool-count">{toolCount} alat</span>
+        <span className="category-tool-count">
+          {toolCount} {t.dashboard.categoryCountSuffix}
+        </span>
       </div>
 
-      <span className="tool-menu-title">{category.title}</span>
+      <span className="tool-menu-title">{copy.title}</span>
 
-      <div className="category-ext-badges" aria-label="Ekstensi berkas">
+      <div className="category-ext-badges" aria-label={t.common.fileExtensionsAria}>
         {category.extensions.map((ext) => (
           <span key={ext} className="ext-badge">
             {ext}
@@ -132,7 +139,7 @@ const ExtensionCategoryCard: React.FC<ExtensionCategoryCardProps> = ({
         ))}
       </div>
 
-      <span className="category-hub-desc">{category.description}</span>
+      <span className="category-hub-desc">{copy.description}</span>
     </a>
   );
 };
@@ -141,6 +148,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   motionPaused,
   onNavigate,
 }) => {
+  const { t, fmt } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const trimmedQuery = searchQuery.trim();
 
@@ -150,28 +158,25 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     }
     const q = trimmedQuery.toLowerCase();
     return TOOL_CATALOG.filter((tool) => {
-      const haystack = `${tool.title} ${tool.description} ${tool.keywords.join(' ')}`.toLowerCase();
+      const copy = getToolCopy(tool.id, t);
+      const haystack = `${copy.title} ${copy.description} ${copy.keywords.join(' ')}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [trimmedQuery]);
+  }, [trimmedQuery, t]);
 
   return (
     <section
       id="panel-dashboard"
-      aria-label="Beranda Kategori LokiDocument"
+      aria-label={t.dashboard.sectionAria}
       className="workspace-panel dashboard-hub"
     >
       <header className="dashboard-centered-hero">
-        <h1 className="dashboard-centered-title">
-          Pilih kategori berkas yang ingin Anda olah
-        </h1>
-        <p className="dashboard-centered-subtitle">
-          Mulai dari dokumen PDF, Word, Excel, gambar, hingga media YouTube dalam satu meja kerja rapi.
-        </p>
+        <h1 className="dashboard-centered-title">{t.dashboard.heroTitle}</h1>
+        <p className="dashboard-centered-subtitle">{t.dashboard.heroSubtitle}</p>
 
         <div className="dashboard-search-wrap">
           <label htmlFor="dashboard-tool-search" className="sr-only">
-            Cari alat di semua kategori
+            {t.dashboard.searchLabel}
           </label>
           <svg
             className="dashboard-search-icon"
@@ -191,7 +196,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             id="dashboard-tool-search"
             type="search"
             className="dashboard-centered-search"
-            placeholder="Cari alat (Word, Excel, OCR, MP3)..."
+            placeholder={t.dashboard.searchPlaceholder}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -201,7 +206,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               className="dashboard-search-clear"
               onClick={() => setSearchQuery('')}
             >
-              Hapus
+              {t.dashboard.clearSearch}
             </button>
           )}
         </div>
@@ -225,9 +230,9 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           role="status"
           aria-live="polite"
         >
-          <h2 className="state-title">Alat tidak ditemukan</h2>
+          <h2 className="state-title">{t.dashboard.emptySearchTitle}</h2>
           <p className="control-help">
-            Tidak ada alat yang cocok dengan kata kunci &ldquo;{trimmedQuery}&rdquo; di seluruh kategori.
+            {fmt(t.dashboard.emptySearchDesc, { query: trimmedQuery })}
           </p>
           <div className="state-actions">
             <button
@@ -235,7 +240,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               className="btn-primary"
               onClick={() => setSearchQuery('')}
             >
-              Reset Pencarian
+              {t.dashboard.resetSearch}
             </button>
           </div>
         </div>

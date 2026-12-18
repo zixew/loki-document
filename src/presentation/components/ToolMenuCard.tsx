@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import type { ToolCatalogItem } from '../data/toolCatalog';
+import { getToolCopy, type ToolCatalogItem } from '../data/toolCatalog';
+import { useI18n } from '../i18n/I18nContext';
 import type { RoutePath } from '../routing/routes';
 import { ToolIcon } from './ToolIcons';
 
@@ -14,6 +15,8 @@ export const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
   motionPaused,
   onNavigate,
 }) => {
+  const { t } = useI18n();
+  const copy = getToolCopy(tool.id, t);
   const cardRef = useRef<HTMLAnchorElement>(null);
   const rafIdRef = useRef<number | null>(null);
 
@@ -105,8 +108,8 @@ export const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
       <div className={`tool-icon-frame tool-icon-frame--${tool.tintKey}`}>
         <ToolIcon id={tool.iconId} />
       </div>
-      <span className="tool-menu-title">{tool.title}</span>
-      <span className="tool-menu-desc">{tool.description}</span>
+      <span className="tool-menu-title">{copy.title}</span>
+      <span className="tool-menu-desc">{copy.description}</span>
     </a>
   );
 };

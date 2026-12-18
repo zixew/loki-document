@@ -10,9 +10,12 @@ import type {
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { Stage3D } from '../components/Stage3D';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
+import { usePurgeableSession } from '../hooks/usePurgeableSession';
+import { fmt, useI18n } from '../i18n/I18nContext';
 import type { ExcelToolMode } from '../routing/routes';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
@@ -48,6 +51,7 @@ interface ExcelToolsWorkspaceProps {
   mode: ExcelToolMode;
   motionPaused: boolean;
   onBackCategory: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 interface QueuedExcelItem {
@@ -63,72 +67,52 @@ SKU-002,Tinta Pigmen Hitam,Tinta,45,185000,8325000
 SKU-003,Map Arsip Linen,Perlengkapan,210,14000,2940000
 SKU-004,Jilid Spiral Kawat,Jasa Cetak,80,22000,1760000`;
 
-interface ModeMeta {
-  iconId: ToolIconId;
-  heading: string;
-  subtitle: string;
-  stageTag: string;
-  loaderTitle: string;
-  loaderSubtitle: string;
-}
-
-const MODE_META: Record<ExcelToolMode, ModeMeta> = {
-  'to-csv': {
-    iconId: 'excel-to-csv',
-    heading: 'Excel ke CSV / JSON',
-    subtitle:
-      'Pilih sheet dari berkas Excel (.xlsx) lalu ekspor datanya ke CSV koma, CSV titik koma, atau JSON secara lokal.',
-    stageTag: 'XLSX KE DATA',
-    loaderTitle: 'Mengekspor Data Lembar Kerja',
-    loaderSubtitle:
-      'Membaca baris dan kolom sheet Excel lalu menyusun keluaran data...',
-  },
-  'from-csv': {
-    iconId: 'csv-to-excel',
-    heading: 'CSV / JSON ke Excel',
-    subtitle:
-      'Unggah atau tempel data CSV dan JSON untuk diubah menjadi berkas lembar kerja Excel (.xlsx) yang terstruktur.',
-    stageTag: 'DATA KE XLSX',
-    loaderTitle: 'Membuat Berkas Excel (.xlsx)',
-    loaderSubtitle:
-      'Mengurai data tabel dan menulis lembar kerja OpenXML secara lokal...',
-  },
-  'to-pdf': {
-    iconId: 'excel-to-pdf',
-    heading: 'Excel ke PDF',
-    subtitle:
-      'Cetak seluruh sheet Excel (.xlsx) menjadi dokumen PDF tabel multi-halaman dengan pilihan ukuran kertas dan orientasi.',
-    stageTag: 'XLSX KE PDF',
-    loaderTitle: 'Merender Tabel Excel ke PDF',
-    loaderSubtitle:
-      'Menyusun tata letak kolom, baris, dan nomor halaman PDF secara lokal...',
-  },
-  merge: {
-    iconId: 'excel-merge',
-    heading: 'Gabung Excel (.xlsx)',
-    subtitle:
-      'Susun beberapa berkas Excel (.xlsx) dan gabungkan sebagai sheet terpisah atau satukan ke dalam satu sheet.',
-    stageTag: 'GABUNG XLSX',
-    loaderTitle: 'Menggabungkan Berkas Excel',
-    loaderSubtitle:
-      'Menyatukan worksheet dari seluruh berkas antrean ke satu workbook .xlsx...',
-  },
+const MODE_ICON: Record<ExcelToolMode, ToolIconId> = {
+  'to-csv': 'excel-to-csv',
+  'from-csv': 'csv-to-excel',
+  'to-pdf': 'excel-to-pdf',
+  merge: 'excel-merge',
 };
+
+const FORMAT_BADGE = {
+  xlsx: 'XLSX',
+  csvJson: 'CSV / JSON',
+  pdf: 'PDF',
+  csv: 'CSV',
+  json: 'JSON',
+  csvComma: 'CSV (,)',
+  csvSemicolon: 'CSV (;)',
+  a4: 'A4',
+  letter: 'US Letter',
+} as const;
 
 export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   mode,
   motionPaused,
   onBackCategory,
+  onNavigate,
 }) => {
+  const { t } = useI18n();
+  const tx = t.excelTools;
+  const modeCopy =
+    mode === 'to-csv'
+      ? tx.toCsv
+      : mode === 'from-csv'
+        ? tx.fromCsv
+        : mode === 'to-pdf'
+          ? tx.toPdf
+          : tx.merge;
+  const iconId = MODE_ICON[mode];
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const meta = MODE_META[mode];
 
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [dataClearedNotice, setDataClearedNotice] = useState(false);
   const [copiedPreview, setCopiedPreview] = useState(false);
 
   const [sourceExcel, setSourceExcel] = useState<QueuedExcelItem | null>(null);
@@ -144,13 +128,13 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     useState<ExcelToPdfOptions['orientation']>('landscape');
 
   const [rawDataText, setRawDataText] = useState(SAMPLE_CSV_DATA);
-  const [customSheetName, setCustomSheetName] = useState('Laporan Penjualan');
+  const [customSheetName, setCustomSheetName] = useState(() => tx.fromCsv.defaultSheetName);
   const [csvSourceName, setCsvSourceName] = useState('Data-Spreadsheet.csv');
 
   const [mergeQueue, setMergeQueue] = useState<QueuedExcelItem[]>([]);
   const [mergeMode, setMergeMode] = useState<ExcelMergeMode>('separate-sheets');
   const [mergeOutputName, setMergeOutputName] = useState(
-    'LokiDocument-Excel-Gabungan.xlsx'
+    () => tx.merge.defaultOutputName
   );
 
   const {
@@ -159,6 +143,25 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     setArtifact,
     clear: clearOutput,
   } = useArtifactUrl();
+
+  const { purgeNow } = usePurgeableSession(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    clearOutput();
+    setPreviewText('');
+    setResultRowCount(0);
+    setResultColCount(0);
+    setCopiedPreview(false);
+    setSourceExcel(null);
+    setSelectedSheetIndex(0);
+    setMergeQueue([]);
+    setErrorMessage('');
+    setIsProcessing(false);
+    setIsLoadingFiles(false);
+    if (mode === 'from-csv') {
+      setRawDataText('');
+    }
+  });
 
   useEffect(() => {
     return () => {
@@ -205,6 +208,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   const handleLoadSingleXlsx = async (file: File) => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -214,9 +218,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       setSelectedSheetIndex(0);
     } catch (err) {
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membaca berkas Excel (.xlsx).'
+        err instanceof DomainError ? err.message : tx.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -226,6 +228,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   const handleLoadSampleSingleXlsx = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -235,7 +238,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       setSelectedSheetIndex(0);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat berkas contoh Excel.'
+        err instanceof Error ? err.message : tx.sampleError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -245,6 +248,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   const handleLoadCsvOrJsonFile = async (file: File) => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -256,7 +260,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         setCustomSheetName(base.slice(0, 31));
       }
     } catch {
-      setErrorMessage('Gagal membaca berkas CSV atau JSON.');
+      setErrorMessage(tx.readCsvError);
     } finally {
       setIsLoadingFiles(false);
     }
@@ -269,6 +273,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
     }
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -281,9 +286,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       setMergeQueue((prev) => [...prev, ...added]);
     } catch (err) {
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal membaca salah satu berkas Excel (.xlsx).'
+        err instanceof DomainError ? err.message : tx.readError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -293,6 +296,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   const handleAddSampleMergePair = async () => {
     setIsLoadingFiles(true);
     setErrorMessage('');
+    setDataClearedNotice(false);
     clearResultAndPreview();
 
     try {
@@ -332,7 +336,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       ]);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Gagal membuat contoh berkas Excel.'
+        err instanceof Error ? err.message : tx.sampleError
       );
     } finally {
       setIsLoadingFiles(false);
@@ -388,14 +392,14 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       setArtifact(res.artifact);
       setPreviewText(res.previewText);
       setResultRowCount(res.rowCount);
+      setSourceExcel(null);
+      setSelectedSheetIndex(0);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal mengekspor data dari Excel.'
+        err instanceof DomainError ? err.message : tx.toCsv.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -449,9 +453,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal mengonversi CSV atau JSON ke Excel.'
+        err instanceof DomainError ? err.message : tx.fromCsv.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -483,14 +485,14 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         return;
       }
       setArtifact(pdfArtifact);
+      setSourceExcel(null);
+      setSelectedSheetIndex(0);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal mengekspor Excel ke PDF.'
+        err instanceof DomainError ? err.message : tx.toPdf.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -513,21 +515,20 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       const merged = await container.excelToolsUseCase.mergeExcel(
         mergeQueue.map((item) => item.doc),
         mergeMode,
-        mergeOutputName.trim() || 'LokiDocument-Excel-Gabungan.xlsx',
+        mergeOutputName.trim() || tx.merge.defaultOutputName,
         controller.signal
       );
       if (controller.signal.aborted) {
         return;
       }
       setArtifact(merged);
+      setMergeQueue([]);
     } catch (err) {
       if (err instanceof CancelledError) {
         return;
       }
       setErrorMessage(
-        err instanceof DomainError
-          ? err.message
-          : 'Gagal menggabungkan berkas Excel.'
+        err instanceof DomainError ? err.message : tx.merge.error
       );
     } finally {
       if (abortControllerRef.current === controller) {
@@ -555,6 +556,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   };
 
   const handleResetAll = () => {
+    setDataClearedNotice(false);
     setErrorMessage('');
     clearResultAndPreview();
     if (mode === 'merge') {
@@ -563,6 +565,11 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
       setSourceExcel(null);
       setSelectedSheetIndex(0);
     }
+  };
+
+  const handlePurgeNow = () => {
+    purgeNow();
+    setDataClearedNotice(true);
   };
 
   const hasResult = Boolean(artifact && downloadUrl);
@@ -580,7 +587,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
   return (
     <section
       id={`panel-excel-${mode}`}
-      aria-label={meta.heading}
+      aria-label={modeCopy.heading}
       className="workspace-panel"
     >
       <header className="tool-page-header">
@@ -589,18 +596,22 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
           className="icon-btn tool-page-back"
           onClick={handleBackClick}
         >
-          &larr; Kategori Excel
+          &larr; {tx.backLabel}
         </a>
         <div className="tool-page-title-row">
           <div className="tool-icon-frame tool-page-icon-frame tool-icon-frame--excel">
-            <ToolIcon id={meta.iconId} />
+            <ToolIcon id={iconId} />
           </div>
           <div>
-            <h1 className="workspace-title">{meta.heading}</h1>
-            <p className="workspace-desc">{meta.subtitle}</p>
+            <h1 className="workspace-title">{modeCopy.heading}</h1>
+            <p className="workspace-desc">{modeCopy.subtitle}</p>
           </div>
         </div>
       </header>
+
+      {!hasResult && (
+        <PrivacyNotice variant="local" onNavigate={onNavigate} />
+      )}
 
       <input
         ref={fileInputRef}
@@ -629,8 +640,8 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={meta.loaderTitle}
-            subtitle={meta.loaderSubtitle}
+            title={modeCopy.loaderTitle}
+            subtitle={modeCopy.loaderSubtitle}
             onCancel={handleCancelProcessing}
             motionPaused={motionPaused}
           />
@@ -648,28 +659,33 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               <button
                 type="button"
                 className="workflow-back-circle"
-                aria-label="Kembali ke pengaturan"
-                title="Kembali ke pengaturan"
-                onClick={clearResultAndPreview}
+                aria-label={t.common.backToSettings}
+                title={t.common.backToSettings}
+                onClick={
+                  mode === 'from-csv' ? clearResultAndPreview : handleResetAll
+                }
               >
                 &larr;
               </button>
-              <span className="workflow-result-badge">Selesai</span>
+              <span className="workflow-result-badge">{t.common.done}</span>
             </div>
 
             <div className="workflow-result-body">
               <h2 className="workflow-result-title">
-                Berkas Anda siap diunduh
+                {t.common.fileReadyToDownload}
               </h2>
               <p className="workflow-result-summary">
                 <strong>{artifact.fileName}</strong> (
                 {mode === 'to-csv'
-                  ? `${resultRowCount} baris | `
+                  ? fmt(tx.toCsv.resultSummary, { rows: resultRowCount })
                   : mode === 'from-csv'
-                    ? `${resultRowCount} baris | ${resultColCount} kolom | `
+                    ? fmt(tx.fromCsv.resultSummary, {
+                        rows: resultRowCount,
+                        cols: resultColCount,
+                      })
                     : mode === 'to-pdf'
-                      ? `${artifact.pageCount} halaman PDF | `
-                      : `${artifact.pageCount} sheet keluaran | `}
+                      ? fmt(tx.toPdf.resultSummary, { pages: artifact.pageCount })
+                      : fmt(tx.merge.resultSummary, { sheets: artifact.pageCount })}
                 {formatBytes(artifact.sizeBytes)})
               </p>
 
@@ -679,7 +695,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   download={artifact.fileName}
                   className="btn-primary download-link workflow-download-btn"
                 >
-                  Unduh {artifact.fileName}
+                  {fmt(t.common.downloadFile, { name: artifact.fileName })}
                 </a>
                 {previewText && (
                   <button
@@ -687,7 +703,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     className="btn-secondary"
                     onClick={() => void handleCopyPreview()}
                   >
-                    {copiedPreview ? 'Tersalin ke Papan Klip' : 'Salin Data'}
+                    {copiedPreview ? t.common.copiedToClipboard : tx.copyDataButton}
                   </button>
                 )}
               </div>
@@ -701,24 +717,33 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   }
                 >
                   {mode === 'from-csv'
-                    ? 'Sunting Data Lagi'
-                    : 'Proses Berkas Lain'}
+                    ? tx.editAgainButton
+                    : tx.processAnotherButton}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handlePurgeNow}
+                >
+                  {t.privacy.deleteDataNow}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={onBackCategory}
                 >
-                  Kembali ke Kategori Excel
+                  {tx.backToCategoryButton}
                 </button>
               </div>
+
+              <PrivacyNotice variant="done" onNavigate={onNavigate} />
             </div>
 
             {previewText && (
               <div className="office-preview-block">
                 <div className="office-preview-header">
                   <span className="control-label">
-                    Pratinjau Data ({resultRowCount} baris)
+                    {fmt(tx.toCsv.previewTitle, { rows: resultRowCount })}
                   </span>
                 </div>
                 <pre className="office-preview-pre">{previewText}</pre>
@@ -732,33 +757,37 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
         <div className="workflow-upload-stage surface-pane">
           <div className="workflow-upload-head">
             <div className="workflow-upload-pill">
-              <ToolIcon id={meta.iconId} className="workflow-upload-icon" />
-              <span>{meta.heading}</span>
+              <ToolIcon id={iconId} className="workflow-upload-icon" />
+              <span>{modeCopy.heading}</span>
             </div>
           </div>
 
           <Stage3D
             mode="empty"
-            formatTag={meta.stageTag}
+            formatTag={modeCopy.stageTag}
             title={
               mode === 'merge'
-                ? 'Antrean Excel kosong'
-                : 'Belum ada berkas Excel dipilih'
+                ? tx.merge.emptyTitle
+                : mode === 'to-pdf'
+                  ? tx.toPdf.emptyTitle
+                  : tx.toCsv.emptyTitle
             }
-            metaLeft={mode === 'merge' ? '0 berkas' : 'XLSX'}
+            metaLeft={mode === 'merge' ? `0 ${t.common.files}` : FORMAT_BADGE.xlsx}
             metaRight={
               mode === 'to-csv'
-                ? 'CSV / JSON'
+                ? FORMAT_BADGE.csvJson
                 : mode === 'to-pdf'
-                  ? 'PDF'
-                  : 'XLSX'
+                  ? FORMAT_BADGE.pdf
+                  : FORMAT_BADGE.xlsx
             }
             captionLeft={
               mode === 'merge'
-                ? 'Tarik beberapa berkas .xlsx atau pilih dari perangkat'
-                : 'Tarik satu berkas Excel (.xlsx) untuk diproses secara lokal'
+                ? tx.merge.emptyCaption
+                : mode === 'to-pdf'
+                  ? tx.toPdf.emptyCaption
+                  : tx.toCsv.emptyCaption
             }
-            captionRight="100% Lokal"
+            captionRight={t.common.localOnly}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -782,8 +811,8 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
           {isLoadingFiles ? (
             <GeneralLoader
               variant="panel"
-              title="Membaca Struktur Excel"
-              subtitle="Memeriksa daftar sheet dan tabel secara lokal di peramban..."
+              title={tx.loadingTitle}
+              subtitle={tx.loadingSubtitle}
               motionPaused={motionPaused}
             />
           ) : (
@@ -809,13 +838,17 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               <div className="dropzone-info">
                 <span className="dropzone-title">
                   {mode === 'merge'
-                    ? 'Pilih Berkas Excel (.xlsx) untuk Digabungkan'
-                    : 'Pilih Berkas Excel (.xlsx)'}
+                    ? tx.merge.dropTitle
+                    : mode === 'to-pdf'
+                      ? tx.toPdf.dropTitle
+                      : tx.toCsv.dropTitle}
                 </span>
                 <span className="dropzone-hint">
                   {mode === 'merge'
-                    ? 'Tambahkan minimal 2 berkas .xlsx untuk disatukan dalam satu workbook.'
-                    : 'Unggah berkas .xlsx atau buat contoh nyata 2 sheet untuk uji langsung.'}
+                    ? tx.merge.dropHint
+                    : mode === 'to-pdf'
+                      ? tx.toPdf.dropHint
+                      : tx.toCsv.dropHint}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -825,8 +858,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   {mode === 'merge'
-                    ? 'Pilih Berkas Excel'
-                    : 'Pilih Excel (.xlsx)'}
+                    ? tx.merge.pickButton
+                    : mode === 'to-pdf'
+                      ? tx.toPdf.pickButton
+                      : tx.toCsv.pickButton}
                 </button>
                 <button
                   type="button"
@@ -838,17 +873,25 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   }
                 >
                   {mode === 'merge'
-                    ? 'Tambah Contoh Excel'
-                    : 'Buat Excel Contoh Nyata'}
+                    ? tx.merge.sampleButton
+                    : mode === 'to-pdf'
+                      ? tx.toPdf.sampleButton
+                      : tx.toCsv.sampleButton}
                 </button>
               </div>
+            </div>
+          )}
+
+          {dataClearedNotice && (
+            <div className="state-panel" role="status" aria-live="polite">
+              <p className="control-help">{t.privacy.dataClearedNotice}</p>
             </div>
           )}
 
           {errorMessage && (
             <div className="state-panel state-panel--error" role="alert">
               <div className="state-heading-row">
-                <h3 className="state-title">Periksa Masukan Anda</h3>
+                <h3 className="state-title">{t.common.checkYourInput}</h3>
               </div>
               <p className="control-help">{errorMessage}</p>
             </div>
@@ -861,11 +904,11 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
           <div className="surface-pane stage-pane">
             <Stage3D
               mode="folio"
-              formatTag="XLSX KE DATA"
+              formatTag={tx.toCsv.stageTag}
               title={sourceExcel.doc.name}
-              metaLeft={`${sourceExcel.workbook.sheets.length} sheet`}
-              metaRight={exportChoice === 'json' ? 'JSON' : 'CSV'}
-              captionLeft="Pilih sheet dan format ekspor di panel kanan"
+              metaLeft={`${sourceExcel.workbook.sheets.length} ${t.common.sheets}`}
+              metaRight={exportChoice === 'json' ? FORMAT_BADGE.json : FORMAT_BADGE.csv}
+              captionLeft={tx.toCsv.stageCaption}
               captionRight={formatBytes(sourceExcel.doc.sizeBytes)}
               motionPaused={motionPaused}
             />
@@ -873,7 +916,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -885,7 +928,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               <div className="active-file-meta">
                 <span className="active-file-name">{sourceExcel.doc.name}</span>
                 <span className="active-file-specs">
-                  {sourceExcel.workbook.sheets.length} sheet |{' '}
+                  {sourceExcel.workbook.sheets.length} {t.common.sheets} |{' '}
                   {formatBytes(sourceExcel.doc.sizeBytes)}
                 </span>
               </div>
@@ -895,24 +938,24 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Ganti Excel
+                  {tx.toCsv.replaceButton}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={handleResetAll}
                 >
-                  Bersihkan
+                  {t.common.clear}
                 </button>
               </div>
             </div>
 
             <div className="control-group">
-              <span className="control-label">Pilih Worksheet</span>
+              <span className="control-label">{tx.toCsv.selectSheetLabel}</span>
               <div
                 className="youtube-audio-mode"
                 role="group"
-                aria-label="Pilih worksheet untuk diekspor"
+                aria-label={tx.toCsv.selectSheetAria}
               >
                 {sourceExcel.workbook.sheets.map((sheet, idx) => (
                   <button
@@ -922,18 +965,21 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     aria-pressed={selectedSheetIndex === idx}
                     onClick={() => setSelectedSheetIndex(idx)}
                   >
-                    {sheet.name} ({sheet.rows.length} baris)
+                    {fmt(tx.toCsv.sheetRowCount, {
+                      name: sheet.name,
+                      rows: sheet.rows.length,
+                    })}
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="control-group">
-              <span className="control-label">Format Ekspor</span>
+              <span className="control-label">{tx.toCsv.exportFormatLabel}</span>
               <div
                 className="youtube-audio-mode"
                 role="group"
-                aria-label="Pilih format ekspor data"
+                aria-label={tx.toCsv.exportFormatAria}
               >
                 <button
                   type="button"
@@ -941,7 +987,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={exportChoice === 'csv-comma'}
                   onClick={() => setExportChoice('csv-comma')}
                 >
-                  CSV (,)
+                  {FORMAT_BADGE.csvComma}
                 </button>
                 <button
                   type="button"
@@ -949,7 +995,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={exportChoice === 'csv-semicolon'}
                   onClick={() => setExportChoice('csv-semicolon')}
                 >
-                  CSV (;)
+                  {FORMAT_BADGE.csvSemicolon}
                 </button>
                 <button
                   type="button"
@@ -957,12 +1003,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={exportChoice === 'json'}
                   onClick={() => setExportChoice('json')}
                 >
-                  JSON
+                  {FORMAT_BADGE.json}
                 </button>
               </div>
-              <p className="control-help">
-                Gunakan CSV (;) jika Anda membuka berkas langsung di Excel versi regional Indonesia.
-              </p>
+              <p className="control-help">{tx.toCsv.semicolonHelp}</p>
             </div>
 
             <div className="controls-cta-pin">
@@ -971,7 +1015,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 className="btn-primary controls-cta-full"
                 onClick={() => void handleExecuteToCsvOrJson()}
               >
-                Ekspor Data
+                {tx.toCsv.actionButton}
               </button>
             </div>
           </aside>
@@ -984,14 +1028,14 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             <div className="office-editor-toolbar">
               <div className="control-group office-title-field">
                 <label className="control-label" htmlFor="csv-sheet-name">
-                  Nama Worksheet (maks. 31 karakter)
+                  {tx.fromCsv.sheetNameLabel}
                 </label>
                 <input
                   id="csv-sheet-name"
                   type="text"
                   maxLength={31}
                   className="text-input"
-                  placeholder="Data Utama"
+                  placeholder={tx.fromCsv.sheetNamePlaceholder}
                   value={customSheetName}
                   onChange={(e) => setCustomSheetName(e.target.value)}
                 />
@@ -1002,19 +1046,20 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Unggah .csv / .json
+                  {tx.fromCsv.uploadButton}
                 </button>
                 <button
                   type="button"
                   className="btn-secondary"
                   onClick={() => {
                     setRawDataText(SAMPLE_CSV_DATA);
-                    setCustomSheetName('Laporan Penjualan');
+                    setCustomSheetName(tx.fromCsv.defaultSheetName);
                     setCsvSourceName('Laporan-Penjualan.csv');
                     setErrorMessage('');
+                    setDataClearedNotice(false);
                   }}
                 >
-                  Isi Contoh CSV
+                  {tx.fromCsv.sampleButton}
                 </button>
                 <button
                   type="button"
@@ -1025,34 +1070,43 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     setErrorMessage('');
                   }}
                 >
-                  Kosongkan
+                  {tx.fromCsv.emptyButton}
                 </button>
               </div>
             </div>
 
             <div className="control-group">
               <label className="control-label" htmlFor="csv-data-textarea">
-                Data CSV atau Array JSON
+                {tx.fromCsv.dataLabel}
               </label>
               <textarea
                 id="csv-data-textarea"
                 className="text-input office-code-textarea"
                 rows={12}
-                placeholder="Tempel data CSV (dipisah koma atau titik koma) atau JSON array objek di sini..."
+                placeholder={tx.fromCsv.dataPlaceholder}
                 value={rawDataText}
                 onChange={(e) => {
                   setRawDataText(e.target.value);
                   if (errorMessage) {
                     setErrorMessage('');
                   }
+                  if (dataClearedNotice) {
+                    setDataClearedNotice(false);
+                  }
                 }}
               />
             </div>
 
+            {dataClearedNotice && (
+              <div className="state-panel" role="status" aria-live="polite">
+                <p className="control-help">{t.privacy.dataClearedNotice}</p>
+              </div>
+            )}
+
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -1065,7 +1119,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 disabled={!rawDataText.trim() || isLoadingFiles}
                 onClick={() => void handleExecuteFromCsv()}
               >
-                Buat Berkas Excel
+                {tx.fromCsv.actionButton}
               </button>
             </div>
           </div>
@@ -1077,18 +1131,20 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
           <div className="surface-pane stage-pane">
             <Stage3D
               mode="folio"
-              formatTag="XLSX KE PDF"
+              formatTag={tx.toPdf.stageTag}
               title={sourceExcel.doc.name}
-              metaLeft={`${sourceExcel.workbook.sheets.length} sheet`}
-              metaRight={`${pageSize.toUpperCase()} | ${orientation === 'landscape' ? 'Lanskap' : 'Potret'}`}
-              captionLeft="Seluruh worksheet akan dicetak rapi menjadi tabel multi-halaman"
+              metaLeft={`${sourceExcel.workbook.sheets.length} ${t.common.sheets}`}
+              metaRight={`${pageSize.toUpperCase()} | ${orientation === 'landscape' ? t.common.landscape : t.common.portrait}`}
+              captionLeft={tx.toPdf.stageCaption}
               captionRight={formatBytes(sourceExcel.doc.sizeBytes)}
               motionPaused={motionPaused}
             />
 
             <div className="office-sheet-summary">
               <span className="control-label">
-                Ringkasan Worksheet ({sourceExcel.workbook.sheets.length})
+                {fmt(tx.toPdf.summaryTitle, {
+                  count: sourceExcel.workbook.sheets.length,
+                })}
               </span>
               <ul className="queue-list">
                 {sourceExcel.workbook.sheets.map((sheet, idx) => (
@@ -1099,8 +1155,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     <div className="queue-info">
                       <span className="queue-name">{sheet.name}</span>
                       <span className="queue-pages">
-                        {sheet.rows.length} baris |{' '}
-                        {Math.max(0, ...sheet.rows.map((r) => r.length))} kolom
+                        {fmt(tx.toPdf.sheetStats, {
+                          rows: sheet.rows.length,
+                          cols: Math.max(0, ...sheet.rows.map((r) => r.length)),
+                        })}
                       </span>
                     </div>
                   </li>
@@ -1111,7 +1169,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -1123,7 +1181,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
               <div className="active-file-meta">
                 <span className="active-file-name">{sourceExcel.doc.name}</span>
                 <span className="active-file-specs">
-                  {sourceExcel.workbook.sheets.length} sheet |{' '}
+                  {sourceExcel.workbook.sheets.length} {t.common.sheets} |{' '}
                   {formatBytes(sourceExcel.doc.sizeBytes)}
                 </span>
               </div>
@@ -1133,24 +1191,24 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  Ganti Excel
+                  {tx.toPdf.replaceButton}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   onClick={handleResetAll}
                 >
-                  Bersihkan
+                  {t.common.clear}
                 </button>
               </div>
             </div>
 
             <div className="control-group">
-              <span className="control-label">Ukuran Kertas</span>
+              <span className="control-label">{t.common.paperSize}</span>
               <div
                 className="youtube-audio-mode"
                 role="group"
-                aria-label="Pilih ukuran kertas PDF"
+                aria-label={tx.toPdf.paperSizeAria}
               >
                 <button
                   type="button"
@@ -1158,7 +1216,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={pageSize === 'a4'}
                   onClick={() => setPageSize('a4')}
                 >
-                  A4
+                  {FORMAT_BADGE.a4}
                 </button>
                 <button
                   type="button"
@@ -1166,17 +1224,17 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={pageSize === 'letter'}
                   onClick={() => setPageSize('letter')}
                 >
-                  US Letter
+                  {FORMAT_BADGE.letter}
                 </button>
               </div>
             </div>
 
             <div className="control-group">
-              <span className="control-label">Orientasi</span>
+              <span className="control-label">{tx.toPdf.orientationLabel}</span>
               <div
                 className="youtube-audio-mode"
                 role="group"
-                aria-label="Pilih orientasi halaman PDF"
+                aria-label={tx.toPdf.orientationAria}
               >
                 <button
                   type="button"
@@ -1184,7 +1242,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={orientation === 'landscape'}
                   onClick={() => setOrientation('landscape')}
                 >
-                  Lanskap
+                  {t.common.landscape}
                 </button>
                 <button
                   type="button"
@@ -1192,12 +1250,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={orientation === 'portrait'}
                   onClick={() => setOrientation('portrait')}
                 >
-                  Potret
+                  {t.common.portrait}
                 </button>
               </div>
-              <p className="control-help">
-                Orientasi Lanskap disarankan untuk tabel dengan banyak kolom agar teks tetap terbaca lega.
-              </p>
+              <p className="control-help">{tx.toPdf.landscapeHelp}</p>
             </div>
 
             <div className="controls-cta-pin">
@@ -1206,7 +1262,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 className="btn-primary controls-cta-full"
                 onClick={() => void handleExecuteToPdf()}
               >
-                Ekspor ke PDF
+                {tx.toPdf.actionButton}
               </button>
             </div>
           </aside>
@@ -1218,15 +1274,15 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
           <div className="surface-pane stage-pane">
             <Stage3D
               mode="folio"
-              formatTag="GABUNG XLSX"
-              title={`${mergeQueue.length} berkas Excel dalam antrean`}
-              metaLeft={`${totalMergeSheets} sheet`}
-              metaRight="XLSX"
-              captionLeft="Susun urutan berkas dan pilih mode penggabungan di panel kanan"
+              formatTag={tx.merge.stageTag}
+              title={fmt(tx.merge.stageTitle, { count: mergeQueue.length })}
+              metaLeft={`${totalMergeSheets} ${t.common.sheets}`}
+              metaRight={FORMAT_BADGE.xlsx}
+              captionLeft={tx.merge.stageCaption}
               captionRight={
                 mergeMode === 'separate-sheets'
-                  ? 'Sheet Terpisah'
-                  : 'Gabung 1 Sheet'
+                  ? tx.merge.separateSheets
+                  : tx.merge.singleSheet
               }
               motionPaused={motionPaused}
             />
@@ -1234,7 +1290,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             {errorMessage && (
               <div className="state-panel state-panel--error" role="alert">
                 <div className="state-heading-row">
-                  <h3 className="state-title">Periksa Masukan Anda</h3>
+                  <h3 className="state-title">{t.common.checkYourInput}</h3>
                 </div>
                 <p className="control-help">{errorMessage}</p>
               </div>
@@ -1245,10 +1301,10 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             <div className="dropzone">
               <div className="dropzone-info">
                 <span className="dropzone-title">
-                  Antrean Berkas Excel ({mergeQueue.length})
+                  {fmt(tx.merge.queueTitle, { count: mergeQueue.length })}
                 </span>
                 <span className="dropzone-hint">
-                  Total {totalMergeSheets} worksheet siap digabungkan.
+                  {fmt(tx.merge.queueHint, { sheets: totalMergeSheets })}
                 </span>
               </div>
               <div className="dropzone-actions">
@@ -1258,7 +1314,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   disabled={isLoadingFiles}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  + Tambah Excel
+                  {tx.merge.addButton}
                 </button>
                 <button
                   type="button"
@@ -1266,7 +1322,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   disabled={isLoadingFiles}
                   onClick={handleResetAll}
                 >
-                  Bersihkan
+                  {t.common.clear}
                 </button>
               </div>
             </div>
@@ -1282,7 +1338,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                       {item.doc.name}
                     </span>
                     <span className="queue-pages">
-                      {item.workbook.sheets.length} sheet |{' '}
+                      {item.workbook.sheets.length} {t.common.sheets} |{' '}
                       {formatBytes(item.doc.sizeBytes)}
                     </span>
                   </div>
@@ -1290,7 +1346,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Naikkan ${item.doc.name}`}
+                      aria-label={fmt(t.common.moveUpAria, { name: item.doc.name })}
                       disabled={idx === 0}
                       onClick={() => handleMoveQueueItem(idx, -1)}
                     >
@@ -1299,7 +1355,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Turunkan ${item.doc.name}`}
+                      aria-label={fmt(t.common.moveDownAria, { name: item.doc.name })}
                       disabled={idx === mergeQueue.length - 1}
                       onClick={() => handleMoveQueueItem(idx, 1)}
                     >
@@ -1308,7 +1364,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Hapus ${item.doc.name}`}
+                      aria-label={fmt(t.common.removeItemAria, { name: item.doc.name })}
                       onClick={() => handleRemoveQueueItem(item.doc.id)}
                     >
                       &times;
@@ -1319,11 +1375,11 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
             </ul>
 
             <div className="control-group">
-              <span className="control-label">Mode Penggabungan</span>
+              <span className="control-label">{tx.merge.mergeModeLabel}</span>
               <div
                 className="youtube-audio-mode"
                 role="group"
-                aria-label="Pilih mode penggabungan Excel"
+                aria-label={tx.merge.mergeModeAria}
               >
                 <button
                   type="button"
@@ -1331,7 +1387,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={mergeMode === 'separate-sheets'}
                   onClick={() => setMergeMode('separate-sheets')}
                 >
-                  Sheet Terpisah
+                  {tx.merge.separateSheets}
                 </button>
                 <button
                   type="button"
@@ -1339,17 +1395,15 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                   aria-pressed={mergeMode === 'single-sheet'}
                   onClick={() => setMergeMode('single-sheet')}
                 >
-                  Gabung 1 Sheet
+                  {tx.merge.singleSheet}
                 </button>
               </div>
-              <p className="control-help">
-                Mode Gabung 1 Sheet otomatis menyatukan baris dan menghilangkan duplikasi baris header yang sama.
-              </p>
+              <p className="control-help">{tx.merge.singleSheetHelp}</p>
             </div>
 
             <div className="control-group">
               <label className="control-label" htmlFor="excel-merge-output-name">
-                Nama Berkas Keluaran
+                {t.common.outputFileName}
               </label>
               <input
                 id="excel-merge-output-name"
@@ -1367,7 +1421,7 @@ export const ExcelToolsWorkspace: React.FC<ExcelToolsWorkspaceProps> = ({
                 disabled={mergeQueue.length < 2 || isLoadingFiles}
                 onClick={() => void handleExecuteMerge()}
               >
-                Gabungkan Excel
+                {tx.merge.actionButton}
               </button>
             </div>
           </aside>

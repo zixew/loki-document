@@ -9,11 +9,15 @@ import type {
 import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
+import { fmt, useI18n } from '../i18n/I18nContext';
+import type { Locale } from '../i18n/types';
 import { formatBytes } from '../utils/fileHelpers';
 
 interface SupportWorkspaceProps {
   motionPaused?: boolean;
   onBackToTools?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 const FEATURE_AREAS: SupportFeatureArea[] = [
@@ -76,7 +80,7 @@ function saveRecentTicket(ticketId: string): string[] {
   return next;
 }
 
-function fileToBase64(file: File): Promise<string> {
+function fileToBase64(file: File, errorFallback: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -84,18 +88,18 @@ function fileToBase64(file: File): Promise<string> {
       const base64 = res.includes(',') ? res.split(',')[1] : res;
       resolve(base64);
     };
-    reader.onerror = () => reject(new Error(`Gagal membaca berkas ${file.name}.`));
+    reader.onerror = () => reject(new Error(errorFallback));
     reader.readAsDataURL(file);
   });
 }
 
-function formatDateTimeId(iso: string): string {
+function formatDateTime(iso: string, locale: Locale): string {
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) {
       return iso;
     }
-    return d.toLocaleString('id-ID', {
+    return d.toLocaleString(locale === 'en' ? 'en-US' : 'id-ID', {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
@@ -107,10 +111,15 @@ function formatDateTimeId(iso: string): string {
   }
 }
 
+const TICKET_PLACEHOLDER = 'LD-A1B2C3D4E5F6';
+
 export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   motionPaused = false,
   onBackToTools,
+  onNavigate,
 }) => {
+  const { locale, t } = useI18n();
+  const ts = t.support;
   const mountTimeRef = useRef<number>(Date.now());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -122,7 +131,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   const [title, setTitle] = useState('');
   const [email, setEmail] = useState('');
   const [description, setDescription] = useState('');
-  const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [hpWebsite, setHpWebsite] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachmentItem[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -173,25 +182,26 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
     for (const file of incoming) {
       if (attachments.length + nextItems.length >= MAX_ATTACHMENTS) {
-        setSubmitError(`Maksimal ${MAX_ATTACHMENTS} berkas lampiran per tiket.`);
+        setSubmitError(fmt(ts.maxAttachmentsError, { max: MAX_ATTACHMENTS }));
         break;
       }
 
       const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
       if (!ALLOWED_EXT.has(ext)) {
-        setSubmitError(
-          `Format "${file.name}" tidak didukung. Gunakan PNG, JPG, WebP, GIF, MP4, MOV, atau WebM.`
-        );
+        setSubmitError(fmt(ts.unsupportedAttachmentError, { name: file.name }));
         continue;
       }
 
       if (file.size > MAX_FILE_BYTES) {
-        setSubmitError(`Berkas "${file.name}" melebihi batas 4 MB.`);
+        setSubmitError(fmt(ts.maxFileSizeError, { name: file.name }));
         continue;
       }
 
       try {
-        const base64 = await fileToBase64(file);
+        const base64 = await fileToBase64(
+          file,
+          fmt(ts.processAttachmentError, { name: file.name })
+        );
         if (!isMountedRef.current) {
           nextItems.forEach((item) => {
             if (item.previewUrl) {
@@ -214,7 +224,9 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
       } catch (err) {
         if (isMountedRef.current) {
           setSubmitError(
-            err instanceof Error ? err.message : `Gagal memproses ${file.name}.`
+            err instanceof Error
+              ? err.message
+              : fmt(ts.processAttachmentError, { name: file.name })
           );
         }
       }
@@ -304,7 +316,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
         setSubmitError(err.message);
       } else {
         setSubmitError(
-          err instanceof Error ? err.message : 'Gagal mengirim tiket bantuan.'
+          err instanceof Error ? err.message : ts.submitFailedError
         );
       }
     } finally {
@@ -352,7 +364,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
         setTrackError(err.message);
       } else {
         setTrackError(
-          err instanceof Error ? err.message : 'Gagal melacak status tiket.'
+          err instanceof Error ? err.message : ts.trackFailedError
         );
       }
     } finally {
@@ -365,17 +377,14 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
   return (
     <section
       id="panel-support"
-      aria-label="Pusat Bantuan dan Layanan Pelanggan"
+      aria-label={ts.sectionAria}
       className="workspace-panel support-standalone"
     >
       <div className="support-standalone-bar surface-pane">
         <div className="support-standalone-copy">
-          <span className="support-kicker">Pusat Bantuan Terpisah</span>
-          <h1 className="workspace-title">Bantuan &amp; Layanan Pelanggan</h1>
-          <p className="workspace-desc">
-            Laporkan kendala teknis, ketepatan OCR, atau ajukan permintaan fitur baru
-            dan pantau progres penyelesaian tiket Anda secara langsung.
-          </p>
+          <span className="support-kicker">{ts.kicker}</span>
+          <h1 className="workspace-title">{ts.heading}</h1>
+          <p className="workspace-desc">{ts.subtitle}</p>
         </div>
         {onBackToTools && (
           <button
@@ -383,10 +392,12 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             className="btn-secondary support-back-btn"
             onClick={onBackToTools}
           >
-            &larr; Semua Alat
+            &larr; {t.common.backToAllTools}
           </button>
         )}
       </div>
+
+      <PrivacyNotice variant="support" onNavigate={onNavigate} />
 
       <div className="support-grid">
         <form
@@ -395,13 +406,13 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           noValidate
         >
           <div className="support-card-head">
-            <h2 className="dashboard-section-title">Kirim Tiket Bantuan</h2>
-            <span className="dashboard-section-count">Respon via ID Tiket</span>
+            <h2 className="dashboard-section-title">{ts.formTitle}</h2>
+            <span className="dashboard-section-count">{ts.formBadge}</span>
           </div>
 
           <div className="control-group">
-            <span className="control-label">Area Fitur</span>
-            <div className="support-pill-row" role="group" aria-label="Area fitur">
+            <span className="control-label">{ts.featureAreaLabel}</span>
+            <div className="support-pill-row" role="group" aria-label={ts.featureAreaAria}>
               {FEATURE_AREAS.map((area) => (
                 <button
                   key={area}
@@ -411,15 +422,15 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                   disabled={isSubmitting}
                   onClick={() => setFeatureArea(area)}
                 >
-                  {area}
+                  {ts.featureAreaLabels[area]}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="control-group">
-            <span className="control-label">Kategori Laporan</span>
-            <div className="support-pill-row" role="group" aria-label="Kategori laporan">
+            <span className="control-label">{ts.categoryLabel}</span>
+            <div className="support-pill-row" role="group" aria-label={ts.categoryAria}>
               {CATEGORIES.map((cat) => (
                 <button
                   key={cat}
@@ -429,7 +440,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                   disabled={isSubmitting}
                   onClick={() => setCategory(cat)}
                 >
-                  {cat}
+                  {ts.categoryLabels[cat]}
                 </button>
               ))}
             </div>
@@ -438,14 +449,14 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           <div className="support-field-row">
             <div className="control-group">
               <label className="control-label" htmlFor="support-title">
-                Judul Singkat <span className="support-required">*</span>
+                {ts.titleLabel} <span className="support-required">*</span>
               </label>
               <input
                 id="support-title"
                 type="text"
                 className="text-input"
                 maxLength={120}
-                placeholder="Contoh: Hasil OCR kolom tabel tertukar"
+                placeholder={ts.titlePlaceholder}
                 value={title}
                 disabled={isSubmitting}
                 onChange={(e) => setTitle(e.target.value)}
@@ -455,13 +466,13 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
             <div className="control-group">
               <label className="control-label" htmlFor="support-email">
-                Email Kontak (Opsional)
+                {ts.emailLabel}
               </label>
               <input
                 id="support-email"
                 type="email"
                 className="text-input"
-                placeholder="nama@domain.com"
+                placeholder={ts.emailPlaceholder}
                 value={email}
                 disabled={isSubmitting}
                 onChange={(e) => setEmail(e.target.value)}
@@ -471,29 +482,26 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
           <div className="control-group">
             <label className="control-label" htmlFor="support-description">
-              Deskripsi Lengkap <span className="support-required">*</span>
+              {ts.descLabel} <span className="support-required">*</span>
             </label>
             <textarea
               id="support-description"
               className="text-input support-textarea"
               rows={5}
               maxLength={4000}
-              placeholder="Jelaskan langkah yang dilakukan, jenis berkas (PDF/DOCX/Gambar), serta hasil yang diharapkan..."
+              placeholder={ts.descPlaceholder}
               value={description}
               disabled={isSubmitting}
               onChange={(e) => setDescription(e.target.value)}
               required
             />
             <span className="control-help">
-              {description.length}/4000 karakter. Hindari melampirkan dokumen sensitif
-              atau kata sandi.
+              {fmt(ts.descHelp, { count: description.length })}
             </span>
           </div>
 
           <div className="control-group">
-            <span className="control-label">
-              Lampiran Tangkapan Layar / Video (Opsional)
-            </span>
+            <span className="control-label">{ts.attachmentsLabel}</span>
             <input
               ref={fileInputRef}
               type="file"
@@ -525,12 +533,8 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
               }}
             >
               <div className="dropzone-info">
-                <span className="dropzone-title">
-                  Tarik berkas ke sini atau pilih dari perangkat
-                </span>
-                <span className="dropzone-hint">
-                  Maksimal 3 berkas, 4 MB/berkas (PNG, JPG, WebP, GIF, MP4, MOV, WebM).
-                </span>
+                <span className="dropzone-title">{ts.attachmentsDropTitle}</span>
+                <span className="dropzone-hint">{ts.attachmentsDropHint}</span>
               </div>
               <button
                 type="button"
@@ -538,7 +542,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                 disabled={isSubmitting || attachments.length >= MAX_ATTACHMENTS}
                 onClick={() => fileInputRef.current?.click()}
               >
-                Pilih Lampiran
+                {ts.pickAttachmentsButton}
               </button>
             </div>
 
@@ -564,7 +568,9 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                     <button
                       type="button"
                       className="mini-action-btn"
-                      aria-label={`Hapus lampiran ${att.input.name}`}
+                      aria-label={fmt(ts.removeAttachmentAria, {
+                        name: att.input.name,
+                      })}
                       disabled={isSubmitting}
                       onClick={() => handleRemoveAttachment(att.id)}
                     >
@@ -576,22 +582,21 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             )}
           </div>
 
-          <label className="support-checkbox-row" htmlFor="support-diagnostics">
-            <input
-              id="support-diagnostics"
-              type="checkbox"
-              checked={includeDiagnostics}
-              disabled={isSubmitting}
-              onChange={(e) => setIncludeDiagnostics(e.target.checked)}
-            />
-            <span>
-              Sertakan diagnostik peramban (resolusi layar, bahasa, dan versi peramban)
-              untuk mempercepat analisis.
-            </span>
-          </label>
+          <div className="control-group">
+            <label className="support-checkbox-row" htmlFor="support-diagnostics">
+              <input
+                id="support-diagnostics"
+                type="checkbox"
+                checked={includeDiagnostics}
+                disabled={isSubmitting}
+                onChange={(e) => setIncludeDiagnostics(e.target.checked)}
+              />
+              <span>{ts.diagnosticsLabel}</span>
+            </label>
+          </div>
 
           <div className="support-hp-field" aria-hidden="true">
-            <label htmlFor="support-hp-website">Situs Web</label>
+            <label htmlFor="support-hp-website">{ts.honeypotLabel}</label>
             <input
               id="support-hp-website"
               type="text"
@@ -605,8 +610,8 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           {isSubmitting && (
             <GeneralLoader
               variant="inline"
-              title="Mengirim Tiket Bantuan"
-              subtitle="Mengunggah deskripsi dan lampiran ke pusat layanan..."
+              title={ts.submittingTitle}
+              subtitle={ts.submittingSubtitle}
               percent={uploadPercent}
               motionPaused={motionPaused}
             />
@@ -615,7 +620,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           {submitError && (
             <div className="state-panel state-panel--error" role="alert">
               <div className="state-heading-row">
-                <h3 className="state-title">Tiket Gagal Dikirim</h3>
+                <h3 className="state-title">{ts.submitErrorTitle}</h3>
               </div>
               <p className="control-help">{submitError}</p>
             </div>
@@ -628,14 +633,12 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
               aria-live="polite"
             >
               <div className="state-heading-row">
-                <h3 className="state-title">Tiket Berhasil Dibuat</h3>
+                <h3 className="state-title">{ts.submitSuccessTitle}</h3>
                 <span className="support-status-badge support-status--open">
                   {submitResult.status}
                 </span>
               </div>
-              <p className="control-help">
-                Simpan ID tiket berikut untuk memantau balasan dan status penanganan:
-              </p>
+              <p className="control-help">{ts.submitSuccessHint}</p>
               <div className="support-ticket-id-box">
                 <code className="support-ticket-code">{submitResult.ticketId}</code>
                 <button
@@ -643,7 +646,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={() => void handleCopyTicketId(submitResult.ticketId)}
                 >
-                  {copiedTicketId ? 'Tersalin' : 'Salin ID'}
+                  {copiedTicketId ? t.common.copied : ts.copyIdButton}
                 </button>
               </div>
             </div>
@@ -654,27 +657,24 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             className="btn-primary"
             disabled={isSubmitting}
           >
-            {isSubmitting ? 'Mengirim Tiket...' : 'Kirim Tiket Bantuan'}
+            {isSubmitting ? ts.submittingButton : ts.submitButton}
           </button>
         </form>
 
         <aside className="support-side-col">
           <div className="surface-pane support-side-card">
-            <h2 className="dashboard-section-title">Lacak Tiket Anda</h2>
-            <p className="control-help">
-              Masukkan ID tiket Anda untuk melihat status terkini dan balasan tim
-              LokiDocument.
-            </p>
+            <h2 className="dashboard-section-title">{ts.trackTitle}</h2>
+            <p className="control-help">{ts.trackDesc}</p>
 
             <div className="support-track-row">
               <label htmlFor="support-track-input" className="sr-only">
-                ID Tiket Bantuan
+                {ts.trackInputLabel}
               </label>
               <input
                 id="support-track-input"
                 type="text"
                 className="text-input"
-                placeholder="LD-A1B2C3D4E5F6"
+                placeholder={TICKET_PLACEHOLDER}
                 value={trackQuery}
                 disabled={isTracking}
                 onChange={(e) => setTrackQuery(e.target.value)}
@@ -691,13 +691,13 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                 disabled={isTracking || !trackQuery.trim()}
                 onClick={() => void handleTrackTicket()}
               >
-                {isTracking ? 'Memeriksa...' : 'Periksa'}
+                {isTracking ? ts.checkingButton : ts.checkButton}
               </button>
             </div>
 
             {recentTickets.length > 0 && (
               <div className="control-group">
-                <span className="sample-label">Tiket terbaru di perangkat ini:</span>
+                <span className="sample-label">{ts.recentTicketsLabel}</span>
                 <div className="support-pill-row">
                   {recentTickets.map((id) => (
                     <button
@@ -716,8 +716,8 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             {isTracking && (
               <GeneralLoader
                 variant="inline"
-                title="Memeriksa Status Tiket"
-                subtitle="Mengambil pembaruan terbaru dari layanan pelanggan..."
+                title={ts.trackingTitle}
+                subtitle={ts.trackingSubtitle}
                 motionPaused={motionPaused}
               />
             )}
@@ -743,10 +743,16 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                 <div className="control-group">
                   <strong className="active-file-name">{trackedTicket.title}</strong>
                   <span className="active-file-specs">
-                    {trackedTicket.featureArea} | {trackedTicket.category}
+                    {ts.featureAreaLabels[trackedTicket.featureArea as SupportFeatureArea] ??
+                      trackedTicket.featureArea}{' '}
+                    |{' '}
+                    {ts.categoryLabels[trackedTicket.category as SupportCategory] ??
+                      trackedTicket.category}
                   </span>
                   <span className="result-row-meta">
-                    Dibuat: {formatDateTimeId(trackedTicket.createdAt)}
+                    {fmt(ts.createdAtLabel, {
+                      date: formatDateTime(trackedTicket.createdAt, locale),
+                    })}
                   </span>
                 </div>
 
@@ -754,12 +760,10 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
 
                 <div className="control-group">
                   <span className="control-label">
-                    Balasan ({trackedTicket.replies.length})
+                    {fmt(ts.repliesLabel, { count: trackedTicket.replies.length })}
                   </span>
                   {trackedTicket.replies.length === 0 ? (
-                    <p className="control-help">
-                      Belum ada balasan. Tiket Anda sedang dalam antrean pemeriksaan.
-                    </p>
+                    <p className="control-help">{ts.noRepliesText}</p>
                   ) : (
                     <ul className="support-reply-list">
                       {trackedTicket.replies.map((rep) => (
@@ -767,7 +771,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
                           <div className="state-heading-row">
                             <span className="result-row-name">{rep.author}</span>
                             <span className="result-row-meta">
-                              {formatDateTimeId(rep.createdAt)}
+                              {formatDateTime(rep.createdAt, locale)}
                             </span>
                           </div>
                           <p className="control-help">{rep.message}</p>
@@ -781,43 +785,15 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
           </div>
 
           <div className="surface-pane support-side-card">
-            <h2 className="dashboard-section-title">Bantuan Cepat</h2>
+            <h2 className="dashboard-section-title">{ts.quickHelpTitle}</h2>
 
             <div className="support-faq-list">
-              <details className="support-faq-item">
-                <summary className="support-faq-summary">
-                  Apakah dokumen PDF saya diunggah ke server saat dikonversi?
-                </summary>
-                <p className="control-help support-faq-body">
-                  Tidak. Seluruh proses konversi PDF, OCR, penyuntingan halaman, serta
-                  gabung dan pisah berkas di LokiDocument berjalan 100% lokal di dalam
-                  peramban Anda. Hanya tiket bantuan yang Anda kirim secara sadar melalui
-                  halaman ini yang dikirim ke server layanan pelanggan.
-                </p>
-              </details>
-
-              <details className="support-faq-item">
-                <summary className="support-faq-summary">
-                  Apa perbedaan mode OCR Otomatis dan Paksa OCR?
-                </summary>
-                <p className="control-help support-faq-body">
-                  Mode Otomatis membaca teks tertanam terlebih dahulu dan hanya memindai
-                  halaman yang tampak seperti gambar hasil pindai (kurang dari 20
-                  karakter teks). Mode Paksa OCR merender setiap halaman menjadi gambar
-                  lalu memindai ulang seluruh halaman menggunakan Tesseract.
-                </p>
-              </details>
-
-              <details className="support-faq-item">
-                <summary className="support-faq-summary">
-                  Berkas lampiran apa saja yang dapat disertakan pada tiket?
-                </summary>
-                <p className="control-help support-faq-body">
-                  Anda dapat melampirkan maksimal 3 berkas tangkapan layar atau rekaman
-                  layar singkat berformat PNG, JPG, WebP, GIF, MP4, MOV, atau WebM dengan
-                  ukuran maksimal 4 MB per berkas (total 12 MB).
-                </p>
-              </details>
+              {ts.faqs.map((faq) => (
+                <details key={faq.q} className="support-faq-item">
+                  <summary className="support-faq-summary">{faq.q}</summary>
+                  <p className="control-help support-faq-body">{faq.a}</p>
+                </details>
+              ))}
             </div>
           </div>
         </aside>

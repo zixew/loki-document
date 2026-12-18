@@ -1,19 +1,32 @@
-import type { CompressionToolMode } from '@/domain/entities/Compression';
 import type { ConversionFormat } from '@/domain/entities/Document';
 import type { YouTubeMode } from '@/domain/entities/YouTubeMedia';
 
-export type CategoryId = 'pdf' | 'word' | 'excel' | 'gambar' | 'youtube';
+export type CategoryId = 'pdf' | 'word' | 'excel' | 'gambar' | 'video' | 'youtube';
 
 export type CategoryRoutePath =
   | '/kategori/pdf'
   | '/kategori/word'
   | '/kategori/excel'
   | '/kategori/gambar'
+  | '/kategori/video'
   | '/kategori/youtube';
+
+export type CompressMode = 'pdf' | 'image' | 'word' | 'excel';
 
 export type WordToolMode = 'merge' | 'to-text' | 'to-html' | 'from-markdown';
 
 export type ExcelToolMode = 'to-csv' | 'from-csv' | 'to-pdf' | 'merge';
+
+export type VideoToolMode =
+  | 'compress'
+  | 'convert'
+  | 'trim'
+  | 'to-audio'
+  | 'to-gif'
+  | 'mute'
+  | 'transform'
+  | 'merge'
+  | 'compress-audio';
 
 export type RoutePath =
   | '/'
@@ -30,6 +43,8 @@ export type RoutePath =
   | '/pisah-pdf'
   | '/kompres-pdf'
   | '/kompres-gambar'
+  | '/kompres-word'
+  | '/kompres-excel'
   | '/youtube-to-mp3'
   | '/youtube-to-mp4'
   | '/gabung-word'
@@ -40,6 +55,16 @@ export type RoutePath =
   | '/csv-to-excel'
   | '/excel-to-pdf'
   | '/gabung-excel'
+  | '/kompres-video'
+  | '/konversi-video'
+  | '/potong-video'
+  | '/video-ke-audio'
+  | '/video-ke-gif'
+  | '/bisukan-video'
+  | '/ubah-video'
+  | '/gabung-video'
+  | '/kompres-audio'
+  | '/privasi'
   | '/bantuan';
 
 export type RouteDefinition =
@@ -67,9 +92,9 @@ export type RouteDefinition =
   | { path: '/gabung-pdf'; kind: 'merge'; title: string }
   | { path: '/pisah-pdf'; kind: 'split'; title: string }
   | {
-      path: '/kompres-pdf' | '/kompres-gambar';
+      path: '/kompres-pdf' | '/kompres-gambar' | '/kompres-word' | '/kompres-excel';
       kind: 'compress';
-      mode: CompressionToolMode;
+      mode: CompressMode;
       title: string;
     }
   | {
@@ -98,6 +123,22 @@ export type RouteDefinition =
       mode: ExcelToolMode;
       title: string;
     }
+  | {
+      path:
+        | '/kompres-video'
+        | '/konversi-video'
+        | '/potong-video'
+        | '/video-ke-audio'
+        | '/video-ke-gif'
+        | '/bisukan-video'
+        | '/ubah-video'
+        | '/gabung-video'
+        | '/kompres-audio';
+      kind: 'video-tool';
+      mode: VideoToolMode;
+      title: string;
+    }
+  | { path: '/privasi'; kind: 'privacy'; title: string }
   | { path: '/bantuan'; kind: 'support'; title: string };
 
 export const ROUTES: readonly RouteDefinition[] = [
@@ -129,6 +170,12 @@ export const ROUTES: readonly RouteDefinition[] = [
     kind: 'category',
     categoryId: 'gambar',
     title: 'Kategori Gambar | LokiDocument',
+  },
+  {
+    path: '/kategori/video',
+    kind: 'category',
+    categoryId: 'video',
+    title: 'Kategori Video & Audio | LokiDocument',
   },
   {
     path: '/kategori/youtube',
@@ -206,6 +253,18 @@ export const ROUTES: readonly RouteDefinition[] = [
     title: 'Kompres Gambar | LokiDocument',
   },
   {
+    path: '/kompres-word',
+    kind: 'compress',
+    mode: 'word',
+    title: 'Kompres Word (.docx) | LokiDocument',
+  },
+  {
+    path: '/kompres-excel',
+    kind: 'compress',
+    mode: 'excel',
+    title: 'Kompres Excel (.xlsx) | LokiDocument',
+  },
+  {
     path: '/youtube-to-mp3',
     kind: 'youtube',
     mode: 'mp3',
@@ -264,6 +323,65 @@ export const ROUTES: readonly RouteDefinition[] = [
     kind: 'excel-tool',
     mode: 'merge',
     title: 'Gabung Excel (.xlsx) | LokiDocument',
+  },
+  {
+    path: '/kompres-video',
+    kind: 'video-tool',
+    mode: 'compress',
+    title: 'Kompres Video | LokiDocument',
+  },
+  {
+    path: '/konversi-video',
+    kind: 'video-tool',
+    mode: 'convert',
+    title: 'Konversi Video | LokiDocument',
+  },
+  {
+    path: '/potong-video',
+    kind: 'video-tool',
+    mode: 'trim',
+    title: 'Potong Video | LokiDocument',
+  },
+  {
+    path: '/video-ke-audio',
+    kind: 'video-tool',
+    mode: 'to-audio',
+    title: 'Video ke Audio | LokiDocument',
+  },
+  {
+    path: '/video-ke-gif',
+    kind: 'video-tool',
+    mode: 'to-gif',
+    title: 'Video ke GIF | LokiDocument',
+  },
+  {
+    path: '/bisukan-video',
+    kind: 'video-tool',
+    mode: 'mute',
+    title: 'Bisukan Video | LokiDocument',
+  },
+  {
+    path: '/ubah-video',
+    kind: 'video-tool',
+    mode: 'transform',
+    title: 'Putar, Balik & Kecepatan Video | LokiDocument',
+  },
+  {
+    path: '/gabung-video',
+    kind: 'video-tool',
+    mode: 'merge',
+    title: 'Gabung Video | LokiDocument',
+  },
+  {
+    path: '/kompres-audio',
+    kind: 'video-tool',
+    mode: 'compress-audio',
+    title: 'Kompres Audio | LokiDocument',
+  },
+  {
+    path: '/privasi',
+    kind: 'privacy',
+    title: 'Privasi & Keamanan Data | LokiDocument',
   },
   {
     path: '/bantuan',

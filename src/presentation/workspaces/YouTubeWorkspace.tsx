@@ -13,12 +13,15 @@ import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { fetchYouTubePlaylistUseCase } from '@/infrastructure/di/youtubeContainer';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { PrivacyNotice } from '../components/PrivacyNotice';
 import { ToolIcon } from '../components/ToolIcons';
+import { fmt, useI18n } from '../i18n/I18nContext';
 
 interface YouTubeWorkspaceProps {
   mode: YouTubeMode;
   motionPaused: boolean;
   onBackCategory: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 type InputMode = 'single' | 'bulk';
@@ -39,36 +42,15 @@ const AUDIO_FORMATS: Array<{ value: YouTubeAudioFormat; label: string }> = [
   { value: 'ogg', label: 'OGG' },
 ];
 
-const AUDIO_BITRATES: Array<{
+const AUDIO_BITRATE_OPTIONS: Array<{
   value: YouTubeAudioBitrate;
   label: string;
-  hint: string;
 }> = [
-  {
-    value: '64',
-    label: '64 kbps',
-    hint: 'Sangat hemat data, cocok untuk rekaman suara atau podcast.',
-  },
-  {
-    value: '128',
-    label: '128 kbps',
-    hint: 'Ukuran ringkas dengan kualitas standar untuk pemutaran harian.',
-  },
-  {
-    value: '192',
-    label: '192 kbps',
-    hint: 'Keseimbangan ideal antara kejernihan audio dan ukuran berkas.',
-  },
-  {
-    value: '256',
-    label: '256 kbps',
-    hint: 'Kualitas tinggi mendekati sumber asli untuk pemutar audio.',
-  },
-  {
-    value: '320',
-    label: '320 kbps',
-    hint: 'Bitrate maksimum untuk detail suara dan musik terbaik.',
-  },
+  { value: '64', label: '64 kbps' },
+  { value: '128', label: '128 kbps' },
+  { value: '192', label: '192 kbps' },
+  { value: '256', label: '256 kbps' },
+  { value: '320', label: '320 kbps' },
 ];
 
 const VIDEO_RESOLUTIONS: Array<{
@@ -89,13 +71,6 @@ const VIDEO_CODECS: Array<{ value: YouTubeVideoCodec; label: string }> = [
   { value: 'av1', label: 'AV1' },
 ];
 
-const STATUS_LABELS: Record<BulkItemStatus, string> = {
-  pending: 'Menunggu',
-  processing: 'Memproses',
-  ready: 'Siap Unduh',
-  error: 'Gagal',
-};
-
 function isSafeHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -109,7 +84,10 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   mode,
   motionPaused,
   onBackCategory,
+  onNavigate,
 }) => {
+  const { t } = useI18n();
+  const ty = t.youtube;
   const [inputMode, setInputMode] = useState<InputMode>('single');
 
   const [urlInput, setUrlInput] = useState('');
@@ -182,9 +160,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   }, [mode]);
 
   const isMp3 = mode === 'mp3';
-  const selectedBitrateInfo =
-    AUDIO_BITRATES.find((item) => item.value === audioBitrate) ??
-    AUDIO_BITRATES[2];
+  const selectedBitrateHint = ty.bitrates[audioBitrate] ?? ty.bitrates['192'];
 
   const selectedQueueCount = bulkQueue.filter((item) => item.selected).length;
   const readyQueueCount = bulkQueue.filter(
@@ -263,7 +239,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
       if (error instanceof DomainError) {
         setErrorMessage(error.message);
       } else {
-        setErrorMessage('Gagal memeriksa tautan YouTube. Coba ulangi.');
+        setErrorMessage(ty.checkUrlError);
       }
     } finally {
       if (metadataAbortRef.current === controller) {
@@ -299,7 +275,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
       if (error instanceof DomainError) {
         setErrorMessage(error.message);
       } else {
-        setErrorMessage('Gagal memproses permintaan unduh YouTube.');
+        setErrorMessage(ty.requestDownloadError);
       }
     } finally {
       if (downloadAbortRef.current === controller) {
@@ -350,12 +326,12 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
       const warnings: string[] = [];
       if (result.invalidLines.length > 0) {
         warnings.push(
-          `${result.invalidLines.length} baris dilewati karena bukan tautan YouTube yang valid.`
+          fmt(ty.invalidLinesWarning, { count: result.invalidLines.length })
         );
       }
       if (result.failedItems.length > 0) {
         warnings.push(
-          `${result.failedItems.length} video gagal diambil metadatanya (mungkin privat atau tidak tersedia).`
+          fmt(ty.failedItemsWarning, { count: result.failedItems.length })
         );
       }
       setBulkWarnings(warnings);
@@ -368,7 +344,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
       if (error instanceof DomainError) {
         setErrorMessage(error.message);
       } else {
-        setErrorMessage('Gagal memuat daftar video YouTube. Coba ulangi.');
+        setErrorMessage(ty.loadBulkError);
       }
     } finally {
       if (bulkLoadAbortRef.current === controller) {
@@ -412,7 +388,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   const handleProcessBulkQueue = async () => {
     const selectedItems = bulkQueue.filter((item) => item.selected);
     if (selectedItems.length === 0) {
-      setErrorMessage('Pilih minimal satu video di antrean untuk diproses.');
+      setErrorMessage(ty.selectAtLeastOneError);
       return;
     }
 
@@ -500,7 +476,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
           const reason =
             error instanceof DomainError
               ? error.message
-              : 'Gagal memproses unduhan video.';
+              : ty.processItemError;
 
           setBulkQueue((prev) =>
             prev.map((entry) =>
@@ -550,7 +526,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
   return (
     <section
       id={`panel-youtube-${mode}`}
-      aria-label={isMp3 ? 'Unduh YouTube ke MP3' : 'Unduh YouTube ke MP4'}
+      aria-label={isMp3 ? ty.mp3Heading : ty.mp4Heading}
       className="workspace-panel youtube-workspace"
     >
       <header className="tool-page-header">
@@ -559,7 +535,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
           className="icon-btn tool-page-back"
           onClick={handleBackClick}
         >
-          &larr; Kategori YouTube
+          &larr; {ty.backLabel}
         </a>
         <div className="tool-page-title-row">
           <div className="tool-icon-frame tool-page-icon-frame tool-icon-frame--youtube">
@@ -567,27 +543,23 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
           </div>
           <div>
             <h1 className="workspace-title">
-              {isMp3 ? 'Unduh YouTube ke MP3' : 'Unduh YouTube ke MP4'}
+              {isMp3 ? ty.mp3Heading : ty.mp4Heading}
             </h1>
             <p className="workspace-desc">
-              {isMp3
-                ? 'Tempel satu tautan, daftar tautan, atau playlist YouTube, lalu atur format audio dan bitrate sebelum mengunduh.'
-                : 'Tempel satu tautan, daftar tautan, atau playlist YouTube, lalu pilih resolusi, codec, dan mode audio video.'}
+              {isMp3 ? ty.mp3Subtitle : ty.mp4Subtitle}
             </p>
           </div>
         </div>
       </header>
 
+      <PrivacyNotice variant="youtube" onNavigate={onNavigate} />
+
       {isDownloading && inputMode === 'single' ? (
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={
-              isMp3
-                ? 'Menyiapkan aliran audio YouTube...'
-                : 'Menyiapkan aliran video YouTube...'
-            }
-            subtitle="Menghubungi mesin ekstraksi media di server untuk membuat tautan unduhan langsung."
+            title={isMp3 ? ty.loadingAudioTitle : ty.loadingVideoTitle}
+            subtitle={ty.loadingSubtitle}
             onCancel={handleCancelDownload}
             motionPaused={motionPaused}
           />
@@ -600,7 +572,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 type="button"
                 className="workflow-back-circle"
                 onClick={handleReset}
-                aria-label="Kembali ke pengaturan YouTube"
+                aria-label={ty.backAria}
               >
                 &larr;
               </button>
@@ -611,11 +583,11 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
 
             <div className="workflow-result-body">
               <h2 className="workflow-result-title">
-                {isMp3 ? 'Audio siap diunduh' : 'Video siap diunduh'}
+                {isMp3 ? ty.audioReadyTitle : ty.videoReadyTitle}
               </h2>
               <p className="workflow-result-summary">
-                Berkas <strong>{downloadResult.filename}</strong> telah
-                disiapkan dari tautan YouTube yang Anda masukkan.
+                {ty.resultSummaryPrefix} <strong>{downloadResult.filename}</strong>{' '}
+                {ty.resultSummarySuffix}
               </p>
 
               <div className="workflow-result-actions">
@@ -627,12 +599,11 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                     rel="noopener noreferrer"
                     className="btn-primary workflow-download-btn"
                   >
-                    {isMp3 ? 'Unduh Berkas Audio' : 'Unduh Berkas Video'}
+                    {isMp3 ? ty.downloadAudioButton : ty.downloadVideoButton}
                   </a>
                 ) : (
                   <div className="error-banner" role="alert">
-                    Tautan unduhan tidak valid atau tidak aman. Silakan ulangi
-                    permintaan.
+                    {ty.invalidDownloadUrl}
                   </div>
                 )}
               </div>
@@ -643,7 +614,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                   className="btn-secondary"
                   onClick={handleReset}
                 >
-                  Ubah Pengaturan
+                  {ty.changeSettingsButton}
                 </button>
               </div>
             </div>
@@ -654,7 +625,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
           <div className="surface-pane youtube-url-card">
             <div
               role="group"
-              aria-label="Mode input YouTube"
+              aria-label={ty.inputModeAria}
               style={{
                 display: 'flex',
                 flexWrap: 'wrap',
@@ -669,7 +640,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 disabled={isProcessingQueue}
                 onClick={() => handleSwitchInputMode('single')}
               >
-                Satu Tautan
+                {ty.singleLinkTab}
               </button>
               <button
                 type="button"
@@ -678,7 +649,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 disabled={isProcessingQueue}
                 onClick={() => handleSwitchInputMode('bulk')}
               >
-                Massal / Playlist
+                {ty.bulkPlaylistTab}
               </button>
             </div>
 
@@ -693,7 +664,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       htmlFor="youtube-url-input"
                       className="control-label"
                     >
-                      Tautan Video YouTube
+                      {ty.urlLabel}
                     </label>
                     <div className="youtube-url-row">
                       <input
@@ -701,7 +672,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                         type="text"
                         inputMode="url"
                         className="text-input youtube-url-input"
-                        placeholder="https://www.youtube.com/watch?v=... atau https://youtu.be/..."
+                        placeholder={ty.urlPlaceholder}
                         value={urlInput}
                         onChange={(e) => {
                           setUrlInput(e.target.value);
@@ -716,28 +687,25 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                         className="btn-secondary youtube-check-btn"
                         disabled={isCheckingMetadata || !urlInput.trim()}
                       >
-                        Periksa Video
+                        {ty.checkVideoButton}
                       </button>
                     </div>
-                    <p className="control-help">
-                      Mendukung youtube.com/watch, youtu.be, youtube.com/shorts,
-                      dan music.youtube.com.
-                    </p>
+                    <p className="control-help">{ty.urlHelp}</p>
                   </div>
                 </form>
 
                 {isCheckingMetadata && (
                   <GeneralLoader
                     variant="inline"
-                    title="Mengambil metadata video..."
-                    subtitle="Memverifikasi judul, kanal, dan gambar pratinjau dari YouTube."
+                    title={ty.checkingMetadataTitle}
+                    subtitle={ty.checkingMetadataSubtitle}
                     motionPaused={motionPaused}
                   />
                 )}
 
                 {errorMessage && (
                   <div className="error-banner" role="alert">
-                    <strong>Gagal memproses permintaan:</strong> {errorMessage}
+                    <strong>{ty.errorPrefix}</strong> {errorMessage}
                   </div>
                 )}
 
@@ -746,7 +714,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                     <div className="youtube-thumb-wrap">
                       <img
                         src={metadata.thumbnailUrl}
-                        alt={`Pratinjau video ${metadata.title}`}
+                        alt={fmt(ty.previewAlt, { title: metadata.title })}
                         width={320}
                         height={180}
                         className="youtube-thumb-img"
@@ -760,7 +728,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                         {metadata.title}
                       </h2>
                       <p className="youtube-preview-author">
-                        Kanal: {metadata.authorName}
+                        {fmt(ty.channelLabel, { name: metadata.authorName })}
                       </p>
                     </div>
                   </div>
@@ -777,7 +745,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       htmlFor="youtube-bulk-input"
                       className="control-label"
                     >
-                      Daftar Tautan Video atau Tautan Playlist YouTube
+                      {ty.bulkLabel}
                     </label>
                     <textarea
                       id="youtube-bulk-input"
@@ -790,9 +758,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                         fontFamily: 'var(--font-mono)',
                         fontSize: 'var(--text-sm)',
                       }}
-                      placeholder={
-                        'Tempel 1 tautan per baris (maks. 25 video), atau tempel 1 tautan playlist:\nhttps://www.youtube.com/playlist?list=...'
-                      }
+                      placeholder={ty.bulkPlaceholder}
                       value={bulkInput}
                       disabled={isProcessingQueue}
                       onChange={(e) => {
@@ -814,8 +780,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       }}
                     >
                       <p className="control-help" style={{ margin: 0 }}>
-                        Mendukung playlist publik YouTube atau hingga 25 tautan
-                        video sekaligus.
+                        {ty.bulkHelp}
                       </p>
                       <button
                         type="submit"
@@ -826,7 +791,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                           !bulkInput.trim()
                         }
                       >
-                        Muat Daftar
+                        {ty.loadListButton}
                       </button>
                     </div>
                   </div>
@@ -835,15 +800,15 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 {isLoadingBulk && (
                   <GeneralLoader
                     variant="inline"
-                    title="Memuat daftar video YouTube..."
-                    subtitle="Mengambil judul, kanal, dan pratinjau dari playlist atau tautan yang dimasukkan."
+                    title={ty.loadingBulkTitle}
+                    subtitle={ty.loadingBulkSubtitle}
                     motionPaused={motionPaused}
                   />
                 )}
 
                 {errorMessage && (
                   <div className="error-banner" role="alert">
-                    <strong>Gagal memproses permintaan:</strong> {errorMessage}
+                    <strong>{ty.errorPrefix}</strong> {errorMessage}
                   </div>
                 )}
 
@@ -877,11 +842,14 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                   <div style={{ marginTop: 'var(--space-4)' }}>
                     <GeneralLoader
                       variant="inline"
-                      title={`Memproses antrean (${queueProcessedCount}/${queueTotalCount})...`}
+                      title={fmt(ty.processingQueueTitle, {
+                        done: queueProcessedCount,
+                        total: queueTotalCount,
+                      })}
                       subtitle={
                         isMp3
-                          ? 'Menyiapkan tautan unduhan audio secara berurutan.'
-                          : 'Menyiapkan tautan unduhan video secara berurutan.'
+                          ? ty.processingAudioSubtitle
+                          : ty.processingVideoSubtitle
                       }
                       percent={queueProgressPercent}
                       motionPaused={motionPaused}
@@ -898,7 +866,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                         className="btn-secondary"
                         onClick={handleCancelBulkQueue}
                       >
-                        Batalkan Antrean
+                        {ty.cancelQueueButton}
                       </button>
                     </div>
                   </div>
@@ -932,7 +900,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                             color: 'var(--ink-primary)',
                           }}
                         >
-                          {bulkTitle ?? 'Antrean Video'}
+                          {bulkTitle ?? ty.queueDefaultTitle}
                         </h2>
                         <p
                           style={{
@@ -941,10 +909,12 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                             color: 'var(--ink-secondary)',
                           }}
                         >
-                          {selectedQueueCount} dipilih dari {bulkQueue.length}{' '}
-                          video
+                          {fmt(ty.queueSelectionSummary, {
+                            selected: selectedQueueCount,
+                            total: bulkQueue.length,
+                          })}
                           {readyQueueCount > 0
-                            ? ` (${readyQueueCount} siap diunduh)`
+                            ? fmt(ty.queueReadySuffix, { ready: readyQueueCount })
                             : ''}
                         </p>
                       </div>
@@ -961,7 +931,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                           disabled={isProcessingQueue}
                           onClick={() => handleSelectAllQueue(true)}
                         >
-                          Pilih Semua
+                          {t.common.selectAll}
                         </button>
                         <button
                           type="button"
@@ -969,7 +939,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                           disabled={isProcessingQueue}
                           onClick={() => handleSelectAllQueue(false)}
                         >
-                          Hapus Pilihan
+                          {t.common.clearSelection}
                         </button>
                       </div>
                     </div>
@@ -1021,7 +991,9 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                               type="checkbox"
                               checked={item.selected}
                               disabled={isProcessingQueue}
-                              aria-label={`Pilih ${video.title}`}
+                              aria-label={fmt(ty.selectItemAria, {
+                                title: video.title,
+                              })}
                               onChange={() =>
                                 handleToggleQueueItem(video.videoId)
                               }
@@ -1029,7 +1001,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
 
                             <img
                               src={video.thumbnailUrl}
-                              alt={`Pratinjau ${video.title}`}
+                              alt={fmt(ty.previewAlt, { title: video.title })}
                               width={120}
                               height={68}
                               style={{
@@ -1089,7 +1061,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                                     backgroundColor: statusBg,
                                   }}
                                 >
-                                  {STATUS_LABELS[status]}
+                                  {ty.status[status]}
                                 </span>
                                 {status === 'ready' && item.downloadResult && (
                                   <span
@@ -1142,7 +1114,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                                       fontSize: 'var(--text-xs)',
                                     }}
                                   >
-                                    Unduh
+                                    {t.common.download}
                                   </a>
                                 )}
 
@@ -1150,7 +1122,9 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                                 type="button"
                                 className="btn-secondary"
                                 disabled={isProcessingQueue}
-                                aria-label={`Hapus ${video.title} dari antrean`}
+                                aria-label={fmt(ty.removeItemAria, {
+                                  title: video.title,
+                                })}
                                 onClick={() =>
                                   handleRemoveQueueItem(video.videoId)
                                 }
@@ -1159,7 +1133,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                                   fontSize: 'var(--text-xs)',
                                 }}
                               >
-                                Hapus
+                                {t.common.remove}
                               </button>
                             </div>
                           </li>
@@ -1174,14 +1148,14 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
 
           <div className="surface-pane youtube-settings-card">
             <h2 className="youtube-settings-heading">
-              {isMp3 ? 'Pengaturan Audio' : 'Pengaturan Video'}
+              {isMp3 ? ty.audioSettingsHeading : ty.videoSettingsHeading}
             </h2>
 
             {isMp3 ? (
               <div className="youtube-settings-grid">
                 <div className="control-group">
                   <label htmlFor="yt-audio-format" className="control-label">
-                    Format Audio
+                    {ty.audioFormatLabel}
                   </label>
                   <select
                     id="yt-audio-format"
@@ -1192,9 +1166,9 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       setAudioFormat(e.target.value as YouTubeAudioFormat)
                     }
                   >
-                    {AUDIO_FORMATS.map((fmt) => (
-                      <option key={fmt.value} value={fmt.value}>
-                        {fmt.label}
+                    {AUDIO_FORMATS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
                       </option>
                     ))}
                   </select>
@@ -1202,7 +1176,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
 
                 <div className="control-group">
                   <label htmlFor="yt-audio-bitrate" className="control-label">
-                    Bitrate Audio
+                    {ty.audioBitrateLabel}
                   </label>
                   <select
                     id="yt-audio-bitrate"
@@ -1213,13 +1187,13 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       setAudioBitrate(e.target.value as YouTubeAudioBitrate)
                     }
                   >
-                    {AUDIO_BITRATES.map((br) => (
+                    {AUDIO_BITRATE_OPTIONS.map((br) => (
                       <option key={br.value} value={br.value}>
                         {br.label}
                       </option>
                     ))}
                   </select>
-                  <p className="control-help">{selectedBitrateInfo.hint}</p>
+                  <p className="control-help">{selectedBitrateHint}</p>
                 </div>
 
                 <div className="control-group youtube-settings-full">
@@ -1230,12 +1204,9 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       disabled={isProcessingQueue}
                       onChange={(e) => setIncludeMetadata(e.target.checked)}
                     />
-                    <span>Sertakan Sampul &amp; Metadata</span>
+                    <span>{ty.includeMetadataLabel}</span>
                   </label>
-                  <p className="control-help">
-                    Menyematkan judul lagu, nama kanal, dan gambar sampul pada
-                    berkas audio jika didukung.
-                  </p>
+                  <p className="control-help">{ty.includeMetadataHelp}</p>
                 </div>
               </div>
             ) : (
@@ -1245,7 +1216,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                     htmlFor="yt-video-resolution"
                     className="control-label"
                   >
-                    Resolusi Video
+                    {ty.videoResolutionLabel}
                   </label>
                   <select
                     id="yt-video-resolution"
@@ -1268,7 +1239,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
 
                 <div className="control-group">
                   <label htmlFor="yt-video-codec" className="control-label">
-                    Codec Video
+                    {ty.videoCodecLabel}
                   </label>
                   <select
                     id="yt-video-codec"
@@ -1288,11 +1259,11 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                 </div>
 
                 <div className="control-group youtube-settings-full">
-                  <span className="control-label">Mode Audio</span>
+                  <span className="control-label">{ty.audioModeLabel}</span>
                   <div
                     className="youtube-audio-mode"
                     role="group"
-                    aria-label="Mode Audio Video"
+                    aria-label={ty.audioModeAria}
                   >
                     <button
                       type="button"
@@ -1301,7 +1272,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       disabled={isProcessingQueue}
                       onClick={() => setMuteAudio(false)}
                     >
-                      Dengan Audio
+                      {ty.withAudio}
                     </button>
                     <button
                       type="button"
@@ -1310,7 +1281,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                       disabled={isProcessingQueue}
                       onClick={() => setMuteAudio(true)}
                     >
-                      Tanpa Suara
+                      {ty.muteAudio}
                     </button>
                   </div>
                 </div>
@@ -1325,7 +1296,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                   disabled={!urlInput.trim() || isCheckingMetadata}
                   onClick={handleRequestDownload}
                 >
-                  {isMp3 ? 'Unduh MP3' : 'Unduh MP4'}
+                  {isMp3 ? ty.downloadMp3Button : ty.downloadMp4Button}
                 </button>
               ) : (
                 <button
@@ -1338,7 +1309,7 @@ export const YouTubeWorkspace: React.FC<YouTubeWorkspaceProps> = ({
                   }
                   onClick={handleProcessBulkQueue}
                 >
-                  {`Proses Antrean (${selectedQueueCount} Video)`}
+                  {fmt(ty.processQueueButton, { count: selectedQueueCount })}
                 </button>
               )}
             </div>

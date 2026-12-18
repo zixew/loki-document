@@ -9,11 +9,14 @@ import { SubmitSupportTicketUseCase } from '@/application/use-cases/SubmitSuppor
 import { TrackSupportTicketUseCase } from '@/application/use-cases/TrackSupportTicketUseCase';
 import { FetchYouTubeMetadataUseCase } from '@/application/use-cases/FetchYouTubeMetadataUseCase';
 import { RequestYouTubeDownloadUseCase } from '@/application/use-cases/RequestYouTubeDownloadUseCase';
+import { MediaToolsUseCase } from '@/application/use-cases/MediaToolsUseCase';
 import { WordToolsUseCase } from '@/application/use-cases/WordToolsUseCase';
 import { ExcelToolsUseCase } from '@/application/use-cases/ExcelToolsUseCase';
 import { JsZipAdapter } from '../archive/JsZipAdapter';
 import { DocxEngineAdapter } from '../docx/DocxEngineAdapter';
 import { TesseractOcrAdapter } from '../ocr/TesseractOcrAdapter';
+import { FfmpegMediaAdapter } from '../media/FfmpegMediaAdapter';
+import { OfficeCompressionAdapter } from '../office/OfficeCompressionAdapter';
 import { PdfEngineAdapter } from '../pdf/PdfEngineAdapter';
 import { HttpSupportGateway } from '../support/HttpSupportGateway';
 import { XlsxEngineAdapter } from '../xlsx/XlsxEngineAdapter';
@@ -27,6 +30,8 @@ const xlsxEngine = new XlsxEngineAdapter();
 const pageRangeParser = new PageRangeParser();
 const supportGateway = new HttpSupportGateway();
 const youtubeGateway = new HttpYouTubeGateway();
+const mediaEngine = new FfmpegMediaAdapter();
+const officeCompressor = new OfficeCompressionAdapter(pdfEngine);
 
 export const container = {
   pageRangeParser,
@@ -50,6 +55,8 @@ export const container = {
   compressFilesUseCase: new CompressFilesUseCase(
     pdfEngine,
     pdfEngine,
-    archiveEngine
+    archiveEngine,
+    officeCompressor
   ),
+  mediaToolsUseCase: new MediaToolsUseCase(mediaEngine),
 };

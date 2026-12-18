@@ -1,21 +1,20 @@
 import React from 'react';
+import { useI18n } from '../i18n/I18nContext';
 import type { RoutePath } from '../routing/routes';
 
 interface TopBarProps {
   onNavigate: (path: RoutePath) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  motionPaused: boolean;
-  onToggleMotion: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   onNavigate,
   theme,
   onToggleTheme,
-  motionPaused,
-  onToggleMotion,
 }) => {
+  const { locale, setLocale, t } = useI18n();
+
   const handleBrandClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (
       event.metaKey ||
@@ -37,7 +36,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           href="/"
           className="brand brand-btn"
           onClick={handleBrandClick}
-          aria-label="Kembali ke Beranda LokiDocument"
+          aria-label={t.topbar.brandHomeAria}
         >
           <svg
             className="brand-mark"
@@ -62,26 +61,41 @@ export const TopBar: React.FC<TopBarProps> = ({
           </svg>
           <div className="brand-text">
             <span className="brand-name">LokiDocument</span>
-            <span className="brand-sub">Editorial Print Studio</span>
+            <span className="brand-sub">{t.topbar.brandSub}</span>
           </div>
         </a>
 
         <div className="topbar-controls">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-pressed={motionPaused}
-            onClick={onToggleMotion}
+          <div
+            className="locale-switch"
+            role="group"
+            aria-label={t.topbar.switchLocaleAria}
           >
-            {motionPaused ? 'Lanjutkan Gerak' : 'Jeda Gerak'}
-          </button>
+            <button
+              type="button"
+              className="locale-switch-btn"
+              aria-pressed={locale === 'id'}
+              onClick={() => setLocale('id')}
+            >
+              ID
+            </button>
+            <button
+              type="button"
+              className="locale-switch-btn"
+              aria-pressed={locale === 'en'}
+              onClick={() => setLocale('en')}
+            >
+              EN
+            </button>
+          </div>
+
           <button
             type="button"
             className="icon-btn"
             aria-pressed={theme === 'dark'}
             onClick={onToggleTheme}
           >
-            {theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+            {theme === 'dark' ? t.topbar.themeToLight : t.topbar.themeToDark}
           </button>
         </div>
       </div>
