@@ -1,9 +1,11 @@
 import type {
+  CompositeRowColumn,
   PageLayoutData,
   PdfFilledRect,
   PositionedTextItem,
   StructuredBlock,
   StructuredPage,
+  TabbedTextSegment,
   TableCellStyle,
   TableRowData,
 } from '@/domain/entities/Document';
@@ -1006,11 +1008,40 @@ function detectVectorTables(
   return detectedTables;
 }
 
+function buildTabbedParagraph(
+  row: VisualRow,
+  medianFont: number,
+  pageWidth: number
+): StructuredBlock {
+  const ptScale = pageWidth > 800 ? 595 / pageWidth : 1;
+  const tabSegments: TabbedTextSegment[] = row.cells.map((cell) => ({
+    text: cell.text.trim(),
+    xPt: Math.max(0, Math.round(cell.x * ptScale)),
+    ...(cell.isBold ? { isBold: true } : {}),
+    ...(cell.isItalic ? { isItalic: true } : {}),
+  }));
+  const fullText = tabSegments.map((s) => s.text).join('\t');
+  const firstXPt = tabSegments[0]?.xPt ?? 0;
+  const avgFontPt = Math.max(
+    8,
+    Math.min(14, Math.round((row.cells[0]?.fontSize || medianFont) * ptScale * 2) / 2)
+  );
+
+  return {
+    kind: 'paragraph',
+    text: fullText,
+    fontSizePt: avgFontPt,
+    ...(firstXPt > 50 ? { indentLeftPt: firstXPt } : {}),
+    tabSegments,
+  };
+}
+
 function analyzeSpatialBand(
   bandItems: PositionedTextItem[],
   medianHeight: number,
   medianFont: number,
-  pageWidth: number
+  pageWidth: number,
+  hasExplicitTables = false
 ): PositionedBlock[] {
   if (bandItems.length === 0) {
     return [];
@@ -1027,10 +1058,24 @@ function analyzeSpatialBand(
     if (tableBuffer.length === 0) {
       return;
     }
-    positioned.push({
-      y: tableBuffer[0].y,
-      block: buildTableBlock(tableBuffer, pageWidth),
-    });
+    const candidate = buildTableBlock(tableBuffer, pageWidth);
+    const shouldBeTabbedParagraphs =
+      tableBuffer.length === 1 ||
+      (hasExplicitTables && Boolean(candidate.borderless));
+
+    if (shouldBeTabbedParagraphs) {
+      for (const row of tableBuffer) {
+        positioned.push({
+          y: row.y,
+          block: buildTabbedParagraph(row, medianFont, pageWidth),
+        });
+      }
+    } else {
+      positioned.push({
+        y: tableBuffer[0].y,
+        block: candidate,
+      });
+    }
     tableBuffer = [];
   };
 
@@ -1185,10 +1230,12 @@ export function analyzePageLayout(
     const cy = img.y + img.height / 2;
     const lastBand = imageBands[imageBands.length - 1];
     if (lastBand) {
-      const ref = lastBand[0];
-      const refCy = ref.y + ref.height / 2;
-      const bandTol = Math.max(ref.height, img.height) * 0.85;
-      if (Math.abs(cy - refCy) <= bandTol) {
+      const bandTop = Math.min(...lastBand.map((b) => b.y));
+      const bandBottom = Math.max(...lastBand.map((b) => b.y + b.height));
+      const bandMidY = (bandTop + bandBottom) / 2;
+      const maxH = Math.max(bandBottom - bandTop, img.height);
+      const overlapsY = img.y <= bandBottom + 8 && img.y + img.height >= bandTop - 8;
+      if (overlapsY || Math.abs(cy - bandMidY) <= maxH * 1.15) {
         lastBand.push(img);
         continue;
       }
@@ -1196,13 +1243,152 @@ export function analyzePageLayout(
     imageBands.push([img]);
   }
 
+  // Filter out tiny stray OCR artifacts (1-2 chars) hallucinated strictly inside kept graphics
+  for (let idx = 0; idx < cleanItems.length; idx += 1) {
+    if (consumedIndices.has(idx)) {
+      continue;
+    }
+    const it = cleanItems[idx];
+    if (it.text.trim().length > 2) {
+      continue;
+    }
+    const itW = Math.max(1, it.width || (it.fontSize || 10) * 0.5 * it.text.length);
+    const itH = Math.max(1, it.height || it.fontSize || 10);
+    const cx = it.x + itW / 2;
+    const cy = it.y + itH / 2;
+    const insideGraphic = keptImages.some(
+      (img) =>
+        cx >= img.x - 4 &&
+        cx <= img.x + img.width + 4 &&
+        cy >= img.y - 4 &&
+        cy <= img.y + img.height + 4
+    );
+    if (insideGraphic) {
+      consumedIndices.add(idx);
+    }
+  }
+
   for (const band of imageBands) {
     band.sort((a, b) => a.x - b.x);
-    const minY = Math.min(...band.map((b) => b.y));
+    const bandTop = Math.min(...band.map((b) => b.y));
+    const bandBottom = Math.max(...band.map((b) => b.y + b.height));
+
+    // Check for unconsumed non-table text sharing the exact same vertical band (e.g. letterhead)
+    const sameBandTextIndices: number[] = [];
+    for (let idx = 0; idx < cleanItems.length; idx += 1) {
+      if (consumedIndices.has(idx)) {
+        continue;
+      }
+      const it = cleanItems[idx];
+      const itH = Math.max(1, it.height || it.fontSize || medianHeight);
+      const itW = Math.max(1, it.width || (it.fontSize || 10) * 0.5 * it.text.length);
+      const itCy = it.y + itH / 2;
+      if (itCy < bandTop - 10 || itCy > bandBottom + 18) {
+        continue;
+      }
+      const overlapsImageX = band.some((img) => {
+        const ox1 = Math.max(it.x, img.x);
+        const ox2 = Math.min(it.x + itW, img.x + img.width);
+        return ox2 > ox1 && (ox2 - ox1) / itW > 0.25;
+      });
+      if (!overlapsImageX) {
+        sameBandTextIndices.push(idx);
+      }
+    }
+
+    if (sameBandTextIndices.length > 0) {
+      const bandTextItems = sameBandTextIndices.map((idx) => cleanItems[idx]);
+      for (const idx of sameBandTextIndices) {
+        consumedIndices.add(idx);
+      }
+      const textRows = clusterRows(bandTextItems, medianHeight).filter(
+        (r) => r.cells.length > 0
+      );
+      const textMinX = Math.min(...bandTextItems.map((it) => it.x));
+      const textMaxX = Math.max(
+        ...bandTextItems.map(
+          (it) => it.x + Math.max(it.width, (it.fontSize || 10) * 0.5 * it.text.length)
+        )
+      );
+
+      type RawCol =
+        | { x: number; right: number; kind: 'image'; entry: (typeof band)[number] }
+        | { x: number; right: number; kind: 'text'; rows: VisualRow[] };
+
+      const rawCols: RawCol[] = [
+        ...band.map((entry) => ({
+          x: entry.x,
+          right: entry.x + entry.width,
+          kind: 'image' as const,
+          entry,
+        })),
+        {
+          x: textMinX,
+          right: textMaxX,
+          kind: 'text' as const,
+          rows: textRows,
+        },
+      ].sort((a, b) => a.x - b.x);
+
+      const spans = rawCols.map((col, idx) => {
+        const leftBound = idx === 0 ? 0 : (rawCols[idx - 1].right + col.x) / 2;
+        const rightBound =
+          idx === rawCols.length - 1
+            ? Math.max(pageWidth, col.right)
+            : (col.right + rawCols[idx + 1].x) / 2;
+        return Math.max(20, rightBound - leftBound);
+      });
+      const widthPcts = normalizeColumnWidthsPct(spans);
+
+      const columns: CompositeRowColumn[] = rawCols.map((col, idx) => {
+        if (col.kind === 'image') {
+          const colAlign: 'left' | 'center' | 'right' =
+            idx === rawCols.length - 1 && col.x > pageWidth * 0.65
+              ? 'right'
+              : 'left';
+          return {
+            kind: 'image',
+            imageBytes: col.entry.pngBytes,
+            widthPt: Math.max(16, Math.round(col.entry.width * ptScale)),
+            heightPt: Math.max(12, Math.round(col.entry.height * ptScale)),
+            widthPct: widthPcts[idx],
+            align: colAlign,
+          };
+        }
+        return {
+          kind: 'text',
+          widthPct: widthPcts[idx],
+          align: 'left',
+          lines: col.rows.map((r, rIdx) => {
+            const lineText = r.cells.map((c) => c.text.trim()).join(' ');
+            const rawFs = r.cells[0]?.fontSize || medianFont;
+            const fsPt = Math.max(
+              8.5,
+              Math.min(14, Math.round(rawFs * ptScale * 2) / 2)
+            );
+            return {
+              text: lineText,
+              isBold: rIdx === 0 || r.cells.every((c) => c.isBold),
+              fontSizePt: rIdx === 0 ? Math.max(11, fsPt) : Math.min(10, fsPt),
+            };
+          }),
+        };
+      });
+
+      positionedBlocks.push({
+        y: bandTop,
+        block: {
+          kind: 'composite-row',
+          columns,
+        },
+      });
+      continue;
+    }
+
     if (band.length === 1) {
       const single = band[0];
       positionedBlocks.push({
-        y: minY,
+        y: bandTop,
         block: {
           kind: 'inline-image',
           imageBytes: single.pngBytes,
@@ -1212,20 +1398,31 @@ export function analyzePageLayout(
         },
       });
     } else {
+      const spans = band.map((entry, idx) => {
+        const leftBound = idx === 0 ? 0 : (band[idx - 1].x + band[idx - 1].width + entry.x) / 2;
+        const rightBound =
+          idx === band.length - 1
+            ? Math.max(pageWidth, entry.x + entry.width)
+            : (entry.x + entry.width + band[idx + 1].x) / 2;
+        return Math.max(20, rightBound - leftBound);
+      });
+      const widthPcts = normalizeColumnWidthsPct(spans);
+      const lastEntry = band[band.length - 1];
+      const lastIsFarRight = lastEntry.x > pageWidth * 0.6;
+
       positionedBlocks.push({
-        y: minY,
+        y: bandTop,
         block: {
           kind: 'image-row',
           images: band.map((entry, idx) => ({
             imageBytes: entry.pngBytes,
             widthPt: Math.max(16, Math.round(entry.width * ptScale)),
             heightPt: Math.max(12, Math.round(entry.height * ptScale)),
+            widthPct: widthPcts[idx],
             align:
-              idx === 0
-                ? 'left'
-                : idx === band.length - 1
+              idx === band.length - 1 && lastIsFarRight
                 ? 'right'
-                : 'center',
+                : 'left',
           })),
         },
       });
@@ -1236,7 +1433,7 @@ export function analyzePageLayout(
   const unconsumedItems = cleanItems.filter((_, idx) => !consumedIndices.has(idx));
   if (vectorTables.length === 0) {
     positionedBlocks.push(
-      ...analyzeSpatialBand(unconsumedItems, medianHeight, medianFont, pageWidth)
+      ...analyzeSpatialBand(unconsumedItems, medianHeight, medianFont, pageWidth, false)
     );
   } else if (unconsumedItems.length > 0) {
     const bands: PositionedTextItem[][] = Array.from(
@@ -1263,7 +1460,7 @@ export function analyzePageLayout(
     for (const band of bands) {
       if (band.length > 0) {
         positionedBlocks.push(
-          ...analyzeSpatialBand(band, medianHeight, medianFont, pageWidth)
+          ...analyzeSpatialBand(band, medianHeight, medianFont, pageWidth, true)
         );
       }
     }

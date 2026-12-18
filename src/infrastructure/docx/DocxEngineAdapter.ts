@@ -11,7 +11,9 @@ import {
   Table,
   TableCell,
   TableRow,
+  TabStopType,
   TextRun,
+  VerticalAlign,
   WidthType,
 } from 'docx';
 import mammoth from 'mammoth';
@@ -50,6 +52,15 @@ const NONE_TABLE_BORDER = {
   size: 0,
   color: 'auto',
 } as const;
+
+const NONE_CELL_BORDERS = {
+  top: NONE_TABLE_BORDER,
+  bottom: NONE_TABLE_BORDER,
+  left: NONE_TABLE_BORDER,
+  right: NONE_TABLE_BORDER,
+} as const;
+
+const DEFAULT_DOC_FONT = 'Calibri';
 
 function buildTable(
   block: Extract<StructuredBlock, { kind: 'table' }>
@@ -114,6 +125,7 @@ function buildTable(
         new TableCell({
           width: { size: widthPct, type: WidthType.PERCENTAGE },
           shading,
+          ...(isBorderless ? { borders: NONE_CELL_BORDERS } : {}),
           margins: {
             top: cellMarginV,
             bottom: cellMarginV,
@@ -183,10 +195,13 @@ function buildImageRowTable(
   const cells = block.images.map((img, idx) => {
     const targetW = Math.max(1, Math.round(rawWidths[idx] * rowScale));
     const targetH = Math.max(1, Math.round(Math.max(1, img.heightPt * 1.333) * rowScale));
-    const widthPct = idx === count - 1 ? 100 - equalWidthPct * (count - 1) : equalWidthPct;
+    const widthPct =
+      img.widthPct ?? (idx === count - 1 ? 100 - equalWidthPct * (count - 1) : equalWidthPct);
 
     return new TableCell({
       width: { size: widthPct, type: WidthType.PERCENTAGE },
+      borders: NONE_CELL_BORDERS,
+      verticalAlign: VerticalAlign.CENTER,
       margins: { top: 20, bottom: 20, left: 40, right: 40 },
       children: [
         new Paragraph({
@@ -218,6 +233,156 @@ function buildImageRowTable(
       insideVertical: NONE_TABLE_BORDER,
     },
     rows: [new TableRow({ children: cells })],
+  });
+}
+
+function buildCompositeRowTable(
+  block: Extract<StructuredBlock, { kind: 'composite-row' }>
+): Table {
+  const cells = block.columns.map((col) => {
+    if (col.kind === 'image') {
+      const maxColW = Math.max(48, Math.round(620 * (col.widthPct / 100)));
+      const rawW = Math.max(1, col.widthPt * 1.333);
+      const rawH = Math.max(1, col.heightPt * 1.333);
+      const scale = rawW > maxColW ? maxColW / rawW : 1;
+      const targetW = Math.max(1, Math.round(rawW * scale));
+      const targetH = Math.max(1, Math.round(rawH * scale));
+
+      return new TableCell({
+        width: { size: col.widthPct, type: WidthType.PERCENTAGE },
+        borders: NONE_CELL_BORDERS,
+        verticalAlign: VerticalAlign.CENTER,
+        margins: { top: 20, bottom: 20, left: 30, right: 30 },
+        children: [
+          new Paragraph({
+            alignment: ALIGN_MAP[col.align],
+            spacing: { before: 0, after: 0 },
+            children: [
+              new ImageRun({
+                type: 'png',
+                data: col.imageBytes,
+                transformation: {
+                  width: targetW,
+                  height: targetH,
+                },
+              }),
+            ],
+          }),
+        ],
+      });
+    }
+
+    const textParagraphs = col.lines.map(
+      (line) =>
+        new Paragraph({
+          alignment: ALIGN_MAP[col.align],
+          spacing: { before: 10, after: 20 },
+          children: [
+            new TextRun({
+              text: line.text,
+              bold: line.isBold,
+              italics: line.isItalic,
+              font: DEFAULT_DOC_FONT,
+              size: Math.round((line.fontSizePt ?? 9.5) * 2),
+              color: line.colorHex ?? '111111',
+            }),
+          ],
+        })
+    );
+
+    return new TableCell({
+      width: { size: col.widthPct, type: WidthType.PERCENTAGE },
+      borders: NONE_CELL_BORDERS,
+      verticalAlign: VerticalAlign.CENTER,
+      margins: { top: 20, bottom: 20, left: 40, right: 40 },
+      children:
+        textParagraphs.length > 0
+          ? textParagraphs
+          : [new Paragraph({ children: [] })],
+    });
+  });
+
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: NONE_TABLE_BORDER,
+      bottom: NONE_TABLE_BORDER,
+      left: NONE_TABLE_BORDER,
+      right: NONE_TABLE_BORDER,
+      insideHorizontal: NONE_TABLE_BORDER,
+      insideVertical: NONE_TABLE_BORDER,
+    },
+    rows: [new TableRow({ children: cells })],
+  });
+}
+
+function buildStructuredParagraph(
+  block: Extract<StructuredBlock, { kind: 'paragraph' }>
+): Paragraph {
+  const fontSizeHalfPt = Math.round((block.fontSizePt ?? 10) * 2);
+  const leftMarginPt = 31;
+
+  if (block.tabSegments && block.tabSegments.length >= 2) {
+    const firstX = block.tabSegments[0].xPt;
+    const indentLeftTwips =
+      firstX > leftMarginPt + 12 ? Math.round((firstX - leftMarginPt) * 20) : 0;
+
+    const tabStops = block.tabSegments.slice(1).map((seg) => ({
+      type: TabStopType.LEFT,
+      position: Math.max(400, Math.round(Math.max(0, seg.xPt - leftMarginPt) * 20)),
+    }));
+
+    const runs: TextRun[] = [];
+    block.tabSegments.forEach((seg, idx) => {
+      if (idx > 0) {
+        runs.push(
+          new TextRun({
+            text: '\t',
+            font: DEFAULT_DOC_FONT,
+            size: fontSizeHalfPt,
+          })
+        );
+      }
+      runs.push(
+        new TextRun({
+          text: seg.text,
+          bold: seg.isBold ?? block.isBold,
+          italics: seg.isItalic ?? block.isItalic,
+          font: DEFAULT_DOC_FONT,
+          size: fontSizeHalfPt,
+          color: block.colorHex ?? '111111',
+        })
+      );
+    });
+
+    return new Paragraph({
+      alignment: AlignmentType.LEFT,
+      spacing: { before: 10, after: 40 },
+      tabStops,
+      ...(indentLeftTwips > 0 ? { indent: { left: indentLeftTwips } } : {}),
+      children: runs,
+    });
+  }
+
+  const indentLeftTwips =
+    block.indentLeftPt && block.indentLeftPt > leftMarginPt + 12
+      ? Math.round((block.indentLeftPt - leftMarginPt) * 20)
+      : 0;
+
+  return new Paragraph({
+    alignment: ALIGN_MAP[block.align ?? 'left'],
+    spacing: { before: 10, after: 60 },
+    ...(indentLeftTwips > 0 ? { indent: { left: indentLeftTwips } } : {}),
+    children: [
+      new TextRun({
+        text: block.text,
+        bold: block.isBold,
+        italics: block.isItalic,
+        font: DEFAULT_DOC_FONT,
+        size: fontSizeHalfPt,
+        color: block.colorHex ?? '111111',
+      }),
+    ],
   });
 }
 
@@ -530,6 +695,7 @@ export class DocxEngineAdapter implements IDocxEngine {
           block.kind === 'heading' ||
           block.kind === 'inline-image' ||
           block.kind === 'image-row' ||
+          block.kind === 'composite-row' ||
           (block.kind === 'table' && block.hasExplicitBorders)
       )
     );
@@ -563,33 +729,31 @@ export class DocxEngineAdapter implements IDocxEngine {
 
       for (const block of page.blocks) {
         if (block.kind === 'heading') {
-          children.push(
-            new Paragraph({
-              text: block.text,
-              heading: HEADING_MAP[block.level],
-              spacing: { before: 180, after: 100 },
-            })
-          );
-        } else if (block.kind === 'paragraph') {
+          const defaultSizePt =
+            block.level === 1 ? 14 : block.level === 2 ? 11.5 : 10.5;
           children.push(
             new Paragraph({
               alignment: ALIGN_MAP[block.align ?? 'left'],
-              spacing: { after: 100 },
+              outlineLevel: block.level - 1,
+              spacing: { before: 120, after: 60 },
               children: [
                 new TextRun({
                   text: block.text,
-                  bold: block.isBold,
-                  italics: block.isItalic,
-                  size: 21,
+                  bold: true,
+                  font: DEFAULT_DOC_FONT,
+                  size: Math.round((block.fontSizePt ?? defaultSizePt) * 2),
+                  color: block.colorHex ?? '111111',
                 }),
               ],
             })
           );
+        } else if (block.kind === 'paragraph') {
+          children.push(buildStructuredParagraph(block));
         } else if (block.kind === 'table') {
           children.push(buildTable(block));
           children.push(
             new Paragraph({
-              spacing: { after: 120 },
+              spacing: { after: 100 },
               children: [],
             })
           );
@@ -597,6 +761,14 @@ export class DocxEngineAdapter implements IDocxEngine {
           children.push(buildInlineImageParagraph(block));
         } else if (block.kind === 'image-row') {
           children.push(buildImageRowTable(block));
+        } else if (block.kind === 'composite-row') {
+          children.push(buildCompositeRowTable(block));
+          children.push(
+            new Paragraph({
+              spacing: { after: 80 },
+              children: [],
+            })
+          );
         } else if (block.kind === 'page-image') {
           children.push(buildPageImageParagraph(block, isFullVisualReplica));
         }
@@ -605,6 +777,17 @@ export class DocxEngineAdapter implements IDocxEngine {
 
     const doc = new Document({
       title: title || 'Dokumen LokiDocument',
+      styles: {
+        default: {
+          document: {
+            run: {
+              font: DEFAULT_DOC_FONT,
+              size: 20,
+              color: '111111',
+            },
+          },
+        },
+      },
       sections: [
         {
           properties: isFullVisualReplica

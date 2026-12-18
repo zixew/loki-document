@@ -80,14 +80,54 @@ export interface TableRowData {
   cellStyles?: TableCellStyle[];
 }
 
+export interface TabbedTextSegment {
+  text: string;
+  xPt: number;
+  isBold?: boolean;
+  isItalic?: boolean;
+}
+
+export type CompositeRowColumn =
+  | {
+      kind: 'image';
+      imageBytes: Uint8Array;
+      widthPt: number;
+      heightPt: number;
+      widthPct: number;
+      align: 'left' | 'center' | 'right';
+    }
+  | {
+      kind: 'text';
+      widthPct: number;
+      align: 'left' | 'center' | 'right';
+      lines: Array<{
+        text: string;
+        isBold?: boolean;
+        isItalic?: boolean;
+        fontSizePt?: number;
+        colorHex?: string;
+      }>;
+    };
+
 export type StructuredBlock =
-  | { kind: 'heading'; level: 1 | 2 | 3; text: string }
+  | {
+      kind: 'heading';
+      level: 1 | 2 | 3;
+      text: string;
+      fontSizePt?: number;
+      colorHex?: string;
+      align?: 'left' | 'center' | 'right';
+    }
   | {
       kind: 'paragraph';
       text: string;
       isBold?: boolean;
       isItalic?: boolean;
       align?: 'left' | 'center' | 'right';
+      fontSizePt?: number;
+      colorHex?: string;
+      indentLeftPt?: number;
+      tabSegments?: TabbedTextSegment[];
     }
   | {
       kind: 'table';
@@ -112,7 +152,12 @@ export type StructuredBlock =
         widthPt: number;
         heightPt: number;
         align: 'left' | 'center' | 'right';
+        widthPct?: number;
       }>;
+    }
+  | {
+      kind: 'composite-row';
+      columns: CompositeRowColumn[];
     }
   | {
       kind: 'page-image';

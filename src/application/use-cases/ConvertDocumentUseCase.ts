@@ -305,6 +305,14 @@ function renderStructuredPagesToText(pages: StructuredPage[]): string {
         if (rendered) {
           parts.push(rendered);
         }
+      } else if (block.kind === 'composite-row') {
+        const textCols = block.columns
+          .filter((c): c is Extract<typeof c, { kind: 'text' }> => c.kind === 'text')
+          .flatMap((c) => c.lines.map((l) => l.text.trim()))
+          .filter(Boolean);
+        if (textCols.length > 0) {
+          parts.push(textCols.join('\n'));
+        }
       }
     }
     if (parts.length > 0) {
@@ -340,6 +348,16 @@ function renderStructuredPagesToMarkdown(pages: StructuredPage[]): string {
         const mdTable = renderTableToMarkdown(block);
         if (mdTable) {
           parts.push(mdTable);
+        }
+      } else if (block.kind === 'composite-row') {
+        const textCols = block.columns
+          .filter((c): c is Extract<typeof c, { kind: 'text' }> => c.kind === 'text')
+          .flatMap((c) =>
+            c.lines.map((l) => (l.isBold ? `**${l.text.trim()}**` : l.text.trim()))
+          )
+          .filter(Boolean);
+        if (textCols.length > 0) {
+          parts.push(textCols.join('\n'));
         }
       }
     }
@@ -387,6 +405,27 @@ function renderStructuredPagesToHtml(title: string, pages: StructuredPage[]): st
           .join('');
         parts.push(
           `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0.75em 0;">${imgsHtml}</div>`
+        );
+      } else if (block.kind === 'composite-row') {
+        const colsHtml = block.columns
+          .map((col) => {
+            if (col.kind === 'image') {
+              const base64 = uint8ArrayToBase64(col.imageBytes);
+              return `<div style="flex:0 0 ${col.widthPct}%;text-align:${col.align};"><img src="data:image/png;base64,${base64}" style="max-height:120px;max-width:100%;height:auto;" alt="" /></div>`;
+            }
+            const linesHtml = col.lines
+              .map((l) => {
+                const escaped = escapeHtmlText(l.text);
+                return l.isBold
+                  ? `<div style="font-weight:700;">${escaped}</div>`
+                  : `<div>${escaped}</div>`;
+              })
+              .join('');
+            return `<div style="flex:1 1 ${col.widthPct}%;text-align:${col.align};">${linesHtml}</div>`;
+          })
+          .join('');
+        parts.push(
+          `<div style="display:flex;align-items:center;gap:12px;margin:0.75em 0;">${colsHtml}</div>`
         );
       }
     }

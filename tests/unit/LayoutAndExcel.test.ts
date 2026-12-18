@@ -794,4 +794,82 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
     const drawings = docXml?.match(/<w:drawing>/g) ?? [];
     expect(drawings.length).toBe(2);
   });
+
+  it('composes same-band letterhead into composite-row and converts non-table metadata/signatures into tabbed paragraphs when explicit tables exist', async () => {
+    const pageWithExplicitTable: PositionedPage = {
+      pageWidth: 595,
+      pageHeight: 842,
+      embeddedImages: [
+        // Letterhead left logo + right graphic at y=24..64
+        { x: 36, y: 24, width: 90, height: 38, imageBytes: VALID_PNG_BYTES },
+        { x: 510, y: 20, width: 55, height: 48, imageBytes: VALID_PNG_BYTES },
+      ],
+      vectorLines: [
+        // Explicit 2x2 data table at y=160..220
+        { x1: 36, y1: 160, x2: 550, y2: 160 },
+        { x1: 36, y1: 190, x2: 550, y2: 190 },
+        { x1: 36, y1: 220, x2: 550, y2: 220 },
+        { x1: 36, y1: 160, x2: 36, y2: 220 },
+        { x1: 200, y1: 160, x2: 200, y2: 220 },
+        { x1: 550, y1: 160, x2: 550, y2: 220 },
+      ],
+      items: [
+        // Same-band letterhead text between logo and right graphic
+        item('PT. Contoh Nusantara', 160, 26, 160, { fontSize: 12, isBold: true }),
+        item('Jl. Sudirman Kav. 10, Jakarta', 160, 44, 150, { fontSize: 9 }),
+        // Stray 1-char OCR noise inside the right graphic box
+        item('6', 530, 36, 8, { fontSize: 9 }),
+
+        // Non-table metadata block above explicit table
+        item('Nama', 36, 100, 40, { fontSize: 10 }),
+        item(': Budi Santoso', 130, 100, 90, { fontSize: 10 }),
+        item('Periode', 36, 118, 45, { fontSize: 10 }),
+        item(': November 2026', 130, 118, 95, { fontSize: 10 }),
+
+        // Inside explicit table
+        item('No.', 44, 170, 20, { fontSize: 10, isBold: true }),
+        item('Kegiatan', 210, 170, 60, { fontSize: 10, isBold: true }),
+        item('1', 44, 200, 10, { fontSize: 10 }),
+        item('Deploy produksi', 210, 200, 90, { fontSize: 10 }),
+
+        // Single-row signature header below explicit table
+        item('Pemohon,', 80, 280, 55, { fontSize: 10 }),
+        item('Mengetahui,', 320, 280, 65, { fontSize: 10 }),
+      ],
+    };
+
+    const structured = analyzePageLayout(pageWithExplicitTable, 1);
+
+    // 1. Letterhead composed into a single composite-row (logo + text + right graphic), stray '6' filtered
+    const composites = structured.blocks.filter(
+      (b): b is Extract<StructuredBlock, { kind: 'composite-row' }> =>
+        b.kind === 'composite-row'
+    );
+    expect(composites).toHaveLength(1);
+    expect(composites[0].columns).toHaveLength(3);
+    expect(composites[0].columns[0].kind).toBe('image');
+    expect(composites[0].columns[1].kind).toBe('text');
+    expect(composites[0].columns[2].kind).toBe('image');
+
+    // 2. ONLY the explicit drawn table is a `table` block — metadata and signatures are tabbed paragraphs!
+    const tables = structured.blocks.filter((b) => b.kind === 'table');
+    expect(tables).toHaveLength(1);
+
+    const tabbedParas = structured.blocks.filter(
+      (b): b is Extract<StructuredBlock, { kind: 'paragraph' }> =>
+        b.kind === 'paragraph' && Array.isArray(b.tabSegments) && b.tabSegments.length >= 2
+    );
+    expect(tabbedParas.length).toBeGreaterThanOrEqual(3);
+
+    // 3. DOCX emits <w:tabs> for tabbed paragraphs and does NOT contain the stray '6'
+    const docxBytes = await docxEngine.generateStructuredDocx('Letterhead & Tabs', [structured]);
+    const zip = await JSZip.loadAsync(docxBytes);
+    const docXml = await zip.file('word/document.xml')?.async('string');
+    expect(docXml).toBeDefined();
+    expect(docXml).toContain('<w:tabs>');
+    expect(docXml).toContain('PT. Contoh Nusantara');
+    expect(docXml).toContain('Budi Santoso');
+    expect(docXml).toContain('Mengetahui,');
+    expect(docXml).not.toContain('>6<');
+  });
 });
