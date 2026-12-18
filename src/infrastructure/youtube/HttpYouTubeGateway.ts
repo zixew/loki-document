@@ -2,6 +2,7 @@ import type {
   YouTubeDownloadRequest,
   YouTubeDownloadResult,
   YouTubeMetadata,
+  YouTubePlaylistResult,
 } from '@/domain/entities/YouTubeMedia';
 import { CancelledError, DomainError } from '@/domain/errors/DomainError';
 import type { IYouTubeGateway } from '@/domain/ports/YouTubePort';
@@ -89,6 +90,71 @@ export class HttpYouTubeGateway implements IYouTubeGateway {
       title: String(parsed.title ?? ''),
       authorName: String(parsed.authorName ?? ''),
       thumbnailUrl,
+    };
+  }
+
+  public async fetchPlaylist(
+    playlistUrlOrId: string,
+    signal?: AbortSignal
+  ): Promise<YouTubePlaylistResult> {
+    let response: Response;
+    try {
+      const target = `${this.endpoint}?playlist=${encodeURIComponent(playlistUrlOrId)}`;
+      response = await fetch(target, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        throw new CancelledError();
+      }
+      throw new DomainError(
+        'NETWORK_ERROR',
+        'Tidak dapat terhubung ke server playlist YouTube. Periksa koneksi internet Anda.'
+      );
+    }
+
+    const parsed = await this.parseJsonSafe(response);
+
+    if (!response.ok || !parsed.ok) {
+      this.throwServerError(
+        response.status,
+        parsed,
+        `Gagal mengambil daftar playlist YouTube (HTTP ${response.status}).`
+      );
+    }
+
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const items: YouTubeMetadata[] = [];
+
+    for (const rawItem of rawItems) {
+      if (!rawItem || typeof rawItem !== 'object') {
+        continue;
+      }
+      const entry = rawItem as Record<string, unknown>;
+      const videoId = String(entry.videoId ?? '').trim();
+      if (!videoId) {
+        continue;
+      }
+      const rawThumbnail = String(entry.thumbnailUrl ?? '').trim();
+      const thumbnailUrl = isSafeHttpUrl(rawThumbnail)
+        ? rawThumbnail
+        : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+      items.push({
+        videoId,
+        url: String(entry.url ?? `https://www.youtube.com/watch?v=${videoId}`),
+        title: String(entry.title ?? 'Video YouTube'),
+        authorName: String(entry.authorName ?? 'Kanal YouTube'),
+        thumbnailUrl,
+      });
+    }
+
+    return {
+      playlistId: String(parsed.playlistId ?? playlistUrlOrId),
+      playlistTitle: String(parsed.playlistTitle ?? 'Playlist YouTube'),
+      items,
     };
   }
 

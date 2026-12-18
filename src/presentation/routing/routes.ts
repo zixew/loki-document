@@ -1,3 +1,4 @@
+import type { CompressionToolMode } from '@/domain/entities/Compression';
 import type { ConversionFormat } from '@/domain/entities/Document';
 import type { YouTubeMode } from '@/domain/entities/YouTubeMedia';
 
@@ -27,6 +28,8 @@ export type RoutePath =
   | '/editor-pdf'
   | '/gabung-pdf'
   | '/pisah-pdf'
+  | '/kompres-pdf'
+  | '/kompres-gambar'
   | '/youtube-to-mp3'
   | '/youtube-to-mp4'
   | '/gabung-word'
@@ -63,6 +66,12 @@ export type RouteDefinition =
   | { path: '/editor-pdf'; kind: 'editor'; title: string }
   | { path: '/gabung-pdf'; kind: 'merge'; title: string }
   | { path: '/pisah-pdf'; kind: 'split'; title: string }
+  | {
+      path: '/kompres-pdf' | '/kompres-gambar';
+      kind: 'compress';
+      mode: CompressionToolMode;
+      title: string;
+    }
   | {
       path: '/youtube-to-mp3' | '/youtube-to-mp4';
       kind: 'youtube';
@@ -183,6 +192,18 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/pisah-pdf',
     kind: 'split',
     title: 'Pisah Halaman PDF | LokiDocument',
+  },
+  {
+    path: '/kompres-pdf',
+    kind: 'compress',
+    mode: 'pdf',
+    title: 'Kompres PDF | LokiDocument',
+  },
+  {
+    path: '/kompres-gambar',
+    kind: 'compress',
+    mode: 'image',
+    title: 'Kompres Gambar | LokiDocument',
   },
   {
     path: '/youtube-to-mp3',

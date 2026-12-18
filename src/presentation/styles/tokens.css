@@ -1,50 +1,56 @@
-/* Hallmark: v2.0.0 | theme: editorial-print-studio (custom) | genre: editorial | scope: app | dials: E2/R2/M3 | signature: interactive 3D paper-stack stage and stepped OCR conversion pipeline */
-/* critique: warm paper and ink workbench avoids generic dark-tech SaaS defaults while grounding 3D paper physics in print craft */
+/* Hallmark: v2.0.0 | theme: nouploadpdf-studio (designmd.ai) | genre: utility-studio | scope: app | dials: E2/R2/M3 | signature: flat tonal workspace with trust emerald accents and local 3D paper stage */
+/* critique: crisp warm-neutral canvas paired with Instrument Sans and trust emerald delivers local-first utility clarity without generic serif bloat */
 
 :root {
-  --bg-canvas: #F6F2EA;
-  --bg-surface: #FDFBF7;
-  --bg-elevated: #EFE9DC;
-  --ink-primary: #1A1816;
-  --ink-secondary: #544E46;
-  --border-hairline: #D6CEC0;
-  --border-strong: #9B9183;
-  --accent-vermilion: #B83B24;
-  --accent-vermilion-hover: #9E301C;
+  --bg-canvas: #F7F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FBFAF8;
+  --bg-chip: #F1EFEA;
+  --ink-primary: #17171A;
+  --ink-secondary: #55544F;
+  --border-hairline: #E4E2DC;
+  --border-strong: #D6D3CB;
+  --accent-vermilion: #007D50;
+  --accent-vermilion-hover: #00673F;
+  --accent-text: #007D50;
   --accent-ink: #FFFFFF;
-  --status-sage: #2F5D46;
-  --status-sage-bg: #E7F0EB;
-  --status-error: #A62B20;
-  --status-error-bg: #F9E8E6;
+  --accent-soft-bg: #E1F8EB;
+  --accent-container: #DEF5E8;
+  --cta-primary-bg: #17171A;
+  --cta-primary-hover: #2C2C32;
+  --cta-primary-ink: #F7F6F3;
+  --status-sage: #00673F;
+  --status-sage-bg: #DEF5E8;
+  --status-error: #B42318;
+  --status-error-bg: #FEF3F2;
 
-  --accent-soft-bg: rgba(184, 59, 36, 0.1);
-  --accent-scan-beam: rgba(184, 59, 36, 0.24);
-  --paper-sheet-front: #FFFEFA;
-  --paper-sheet-mid: #F7F2E8;
-  --paper-sheet-back: #ECE4D4;
-  --paper-rule: #E4DDD0;
+  --accent-scan-beam: rgba(0, 125, 80, 0.24);
+  --paper-sheet-front: #FFFFFF;
+  --paper-sheet-mid: #F7F6F3;
+  --paper-sheet-back: #ECEAE4;
+  --paper-rule: #E4E2DC;
   --highlight-amber: rgba(235, 194, 62, 0.42);
   --highlight-amber-border: rgba(176, 134, 16, 0.65);
   --highlight-mint: rgba(114, 209, 158, 0.44);
-  --highlight-mint-border: rgba(47, 132, 88, 0.65);
+  --highlight-mint-border: rgba(0, 125, 80, 0.65);
   --highlight-sky: rgba(122, 189, 240, 0.44);
   --highlight-sky-border: rgba(46, 114, 172, 0.65);
   --highlight-rose: rgba(237, 143, 158, 0.44);
   --highlight-rose-border: rgba(182, 66, 86, 0.65);
-  --annot-ink: #1A1816;
-  --annot-vermilion: #B83B24;
+  --annot-ink: #17171A;
+  --annot-vermilion: #B42318;
   --annot-navy: #1D314F;
-  --annot-forest: #2F5D46;
+  --annot-forest: #00673F;
   --signature-ink: #1D314F;
-  --scrim-overlay: rgba(26, 24, 22, 0.42);
+  --scrim-overlay: rgba(23, 23, 26, 0.42);
 
-  --shadow-sheet: 0 10px 24px -10px rgba(26, 24, 22, 0.16), 0 2px 6px -1px rgba(26, 24, 22, 0.08);
-  --shadow-stack: 0 22px 44px -18px rgba(26, 24, 22, 0.24), 0 6px 14px -6px rgba(26, 24, 22, 0.12);
-  --shadow-popover: 0 14px 32px -12px rgba(26, 24, 22, 0.22);
+  --shadow-sheet: 0 8px 20px -10px rgba(23, 23, 26, 0.12), 0 2px 4px -1px rgba(23, 23, 26, 0.06);
+  --shadow-stack: 0 20px 40px -18px rgba(23, 23, 26, 0.18), 0 4px 12px -6px rgba(23, 23, 26, 0.1);
+  --shadow-popover: 0 12px 28px -12px rgba(23, 23, 26, 0.18);
 
-  --font-display: 'Fraunces', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-display: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
@@ -55,31 +61,33 @@
   --text-2xl: 1.75rem;
   --text-hero: clamp(1.875rem, 1.35rem + 2vw, 2.75rem);
 
-  --tool-word-bg: rgba(29, 78, 137, 0.11);
+  --tool-word-bg: rgba(29, 78, 137, 0.1);
   --tool-word-ink: #1D4E89;
-  --tool-excel-bg: rgba(34, 102, 68, 0.11);
-  --tool-excel-ink: #226644;
-  --tool-png-bg: rgba(168, 102, 20, 0.12);
+  --tool-excel-bg: rgba(0, 125, 80, 0.1);
+  --tool-excel-ink: #00673F;
+  --tool-png-bg: rgba(168, 102, 20, 0.11);
   --tool-png-ink: #9A5B10;
-  --tool-jpg-bg: rgba(166, 52, 70, 0.11);
+  --tool-jpg-bg: rgba(166, 52, 70, 0.1);
   --tool-jpg-ink: #A63446;
-  --tool-webp-bg: rgba(22, 108, 114, 0.11);
+  --tool-webp-bg: rgba(22, 108, 114, 0.1);
   --tool-webp-ink: #166C72;
-  --tool-pdf-bg: rgba(184, 59, 36, 0.11);
-  --tool-pdf-ink: #B83B24;
-  --tool-text-bg: rgba(74, 70, 64, 0.11);
-  --tool-text-ink: #3D3832;
-  --tool-editor-bg: rgba(72, 61, 139, 0.11);
+  --tool-pdf-bg: rgba(180, 35, 24, 0.1);
+  --tool-pdf-ink: #B42318;
+  --tool-text-bg: rgba(85, 84, 79, 0.1);
+  --tool-text-ink: #3D3C38;
+  --tool-editor-bg: rgba(72, 61, 139, 0.1);
   --tool-editor-ink: #483D8B;
-  --tool-merge-bg: rgba(184, 59, 36, 0.12);
-  --tool-merge-ink: #B83B24;
-  --tool-split-bg: rgba(47, 93, 70, 0.12);
-  --tool-split-ink: #2F5D46;
-  --tool-youtube-bg: rgba(186, 36, 36, 0.12);
-  --tool-youtube-ink: #B32020;
+  --tool-merge-bg: rgba(0, 125, 80, 0.11);
+  --tool-merge-ink: #00673F;
+  --tool-split-bg: rgba(0, 103, 63, 0.11);
+  --tool-split-ink: #00673F;
+  --tool-youtube-bg: rgba(180, 35, 24, 0.11);
+  --tool-youtube-ink: #B42318;
+  --tool-compress-bg: rgba(0, 125, 80, 0.11);
+  --tool-compress-ink: #00673F;
 
-  --pill-active-bg: #1A1816;
-  --pill-active-ink: #FDFBF7;
+  --pill-active-bg: #17171A;
+  --pill-active-ink: #F7F6F3;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -98,6 +106,7 @@
   --ease-press: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-linear: linear;
   --dur-fast: 140ms;
+  --dur-hover: 150ms;
   --dur-medium: 260ms;
   --dur-slow: 480ms;
   --dur-scan: 1800ms;
@@ -105,41 +114,47 @@
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #141312;
-  --bg-surface: #1D1B19;
-  --bg-elevated: #272421;
-  --ink-primary: #F2EDE4;
-  --ink-secondary: #B5ACA0;
-  --border-hairline: #38332E;
-  --border-strong: #5E564E;
-  --accent-vermilion: #E45D44;
-  --accent-vermilion-hover: #EE725B;
-  --accent-ink: #141312;
-  --status-sage: #68A886;
-  --status-sage-bg: #1E2E26;
-  --status-error: #F07368;
-  --status-error-bg: #311B19;
+  --bg-canvas: #111113;
+  --bg-surface: #1A1A1E;
+  --bg-elevated: #161619;
+  --bg-chip: #2A2A30;
+  --ink-primary: #EDEDEA;
+  --ink-secondary: #B9B8B2;
+  --border-hairline: #2A2A30;
+  --border-strong: #3B3B42;
+  --accent-vermilion: #007D50;
+  --accent-vermilion-hover: #008656;
+  --accent-text: #5FD49E;
+  --accent-ink: #FFFFFF;
+  --accent-soft-bg: #0D2A1E;
+  --accent-container: #0F3B29;
+  --cta-primary-bg: #EDEDEA;
+  --cta-primary-hover: #FFFFFF;
+  --cta-primary-ink: #17171A;
+  --status-sage: #5FD49E;
+  --status-sage-bg: #0F3B29;
+  --status-error: #F97066;
+  --status-error-bg: #2D1517;
 
-  --accent-soft-bg: rgba(228, 93, 68, 0.14);
-  --accent-scan-beam: rgba(228, 93, 68, 0.32);
-  --paper-sheet-front: #262320;
-  --paper-sheet-mid: #201E1B;
-  --paper-sheet-back: #191715;
-  --paper-rule: #34302B;
+  --accent-scan-beam: rgba(95, 212, 158, 0.32);
+  --paper-sheet-front: #222227;
+  --paper-sheet-mid: #1C1C20;
+  --paper-sheet-back: #161619;
+  --paper-rule: #2F2F36;
   --highlight-amber: rgba(235, 194, 62, 0.36);
   --highlight-amber-border: rgba(235, 194, 62, 0.65);
-  --highlight-mint: rgba(104, 196, 146, 0.36);
-  --highlight-mint-border: rgba(104, 196, 146, 0.68);
+  --highlight-mint: rgba(95, 212, 158, 0.34);
+  --highlight-mint-border: rgba(95, 212, 158, 0.68);
   --highlight-sky: rgba(118, 184, 236, 0.36);
   --highlight-sky-border: rgba(118, 184, 236, 0.68);
   --highlight-rose: rgba(236, 134, 150, 0.36);
   --highlight-rose-border: rgba(236, 134, 150, 0.68);
-  --annot-ink: #1A1816;
-  --annot-vermilion: #C9462E;
+  --annot-ink: #17171A;
+  --annot-vermilion: #D9483B;
   --annot-navy: #1D314F;
-  --annot-forest: #2F5D46;
+  --annot-forest: #00673F;
   --signature-ink: #9AC0EE;
-  --scrim-overlay: rgba(0, 0, 0, 0.62);
+  --scrim-overlay: rgba(0, 0, 0, 0.64);
 
   --shadow-sheet: 0 12px 28px -10px rgba(0, 0, 0, 0.52), 0 2px 6px -1px rgba(0, 0, 0, 0.34);
   --shadow-stack: 0 24px 48px -16px rgba(0, 0, 0, 0.68), 0 8px 18px -6px rgba(0, 0, 0, 0.42);
@@ -147,27 +162,29 @@
 
   --tool-word-bg: rgba(108, 168, 232, 0.16);
   --tool-word-ink: #7FB7F0;
-  --tool-excel-bg: rgba(104, 168, 134, 0.16);
-  --tool-excel-ink: #7AC29C;
+  --tool-excel-bg: rgba(95, 212, 158, 0.16);
+  --tool-excel-ink: #5FD49E;
   --tool-png-bg: rgba(232, 178, 86, 0.16);
   --tool-png-ink: #E8B862;
   --tool-jpg-bg: rgba(236, 134, 150, 0.16);
   --tool-jpg-ink: #EE92A1;
   --tool-webp-bg: rgba(96, 194, 198, 0.16);
   --tool-webp-ink: #74CDD1;
-  --tool-pdf-bg: rgba(228, 93, 68, 0.16);
-  --tool-pdf-ink: #EB7862;
-  --tool-text-bg: rgba(181, 172, 160, 0.16);
-  --tool-text-ink: #D4CCC2;
+  --tool-pdf-bg: rgba(249, 112, 102, 0.16);
+  --tool-pdf-ink: #F97066;
+  --tool-text-bg: rgba(185, 184, 178, 0.16);
+  --tool-text-ink: #D4D3CE;
   --tool-editor-bg: rgba(154, 144, 224, 0.16);
   --tool-editor-ink: #B4ABEE;
-  --tool-merge-bg: rgba(228, 93, 68, 0.16);
-  --tool-merge-ink: #EB7862;
-  --tool-split-bg: rgba(104, 168, 134, 0.16);
-  --tool-split-ink: #7AC29C;
-  --tool-youtube-bg: rgba(235, 92, 92, 0.16);
-  --tool-youtube-ink: #F27C7C;
+  --tool-merge-bg: rgba(95, 212, 158, 0.16);
+  --tool-merge-ink: #5FD49E;
+  --tool-split-bg: rgba(95, 212, 158, 0.16);
+  --tool-split-ink: #5FD49E;
+  --tool-youtube-bg: rgba(249, 112, 102, 0.16);
+  --tool-youtube-ink: #F97066;
+  --tool-compress-bg: rgba(95, 212, 158, 0.16);
+  --tool-compress-ink: #5FD49E;
 
-  --pill-active-bg: #F2EDE4;
-  --pill-active-ink: #141312;
+  --pill-active-bg: #EDEDEA;
+  --pill-active-ink: #17171A;
 }

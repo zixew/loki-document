@@ -319,6 +319,7 @@ describe('LayoutAnalyzer, Structured DOCX & Excel (.xlsx)', () => {
       applyEditsAndExport: (s, p, a) => realPdf.applyEditsAndExport(s, p, a),
       mergePdfs: (f) => realPdf.mergePdfs(f),
       splitPdf: (b, r) => realPdf.splitPdf(b, r),
+      compressPdf: (b, o, p, s) => realPdf.compressPdf(b, o, p, s),
     };
 
     const ocrEngine: IOcrEngine = {

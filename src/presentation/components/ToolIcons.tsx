@@ -21,6 +21,8 @@ export type ToolIconId =
   | 'csv-to-excel'
   | 'excel-to-pdf'
   | 'excel-merge'
+  | 'compress-pdf'
+  | 'compress-image'
   | 'cat-pdf'
   | 'cat-word'
   | 'cat-excel'
@@ -640,6 +642,70 @@ export const ToolIcon: React.FC<ToolIconProps> = ({ id, className }) => {
             d="M9.25 16.5v3.5L16 23l6.75-3v-3.5M16 23v4.5M13.5 25l2.5 2.5 2.5-2.5"
             stroke="currentColor"
             strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'compress-pdf':
+      return (
+        <svg {...shared}>
+          <path
+            d="M8.5 5.5h10l5 5v15a1.5 1.5 0 0 1-1.5 1.5H8.5A1.5 1.5 0 0 1 7 25.5v-18.5A1.5 1.5 0 0 1 8.5 5.5Z"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinejoin="round"
+          />
+          <path d="M18.5 5.5v5h5" stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" />
+          <path
+            d="M15.25 11.5v4.5M12.8 14l2.45 2.45L17.7 14"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M15.25 24.5V20M12.8 22l2.45-2.45L17.7 22"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10.5 18h9.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeDasharray="2 2"
+          />
+        </svg>
+      );
+
+    case 'compress-image':
+      return (
+        <svg {...shared}>
+          <rect
+            x="5"
+            y="6"
+            width="22"
+            height="20"
+            rx="2.5"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          />
+          <circle cx="11.5" cy="12" r="1.9" stroke="currentColor" strokeWidth="1.55" />
+          <path
+            d="M6.5 22.5l4.8-4.4 3.2 2.9 3.4-3.1 6.1 5.1"
+            stroke="currentColor"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M2.5 16h4.5M5 13.8L7.2 16 5 18.2M29.5 16H25M27 13.8L24.8 16 27 18.2"
+            stroke="currentColor"
+            strokeWidth="1.65"
             strokeLinecap="round"
             strokeLinejoin="round"
           />

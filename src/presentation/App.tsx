@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { useRouter } from './hooks/useRouter';
 import { CategoryWorkspace } from './workspaces/CategoryWorkspace';
+import { CompressWorkspace } from './workspaces/CompressWorkspace';
 import { ConvertWorkspace } from './workspaces/ConvertWorkspace';
 import { DashboardWorkspace } from './workspaces/DashboardWorkspace';
 import { ExcelToolsWorkspace } from './workspaces/ExcelToolsWorkspace';
@@ -122,6 +123,16 @@ export const App: React.FC = () => {
             mode="split"
             motionPaused={motionPaused}
             onBackHome={() => navigate('/')}
+          />
+        )}
+        {route.kind === 'compress' && (
+          <CompressWorkspace
+            key={route.mode}
+            mode={route.mode}
+            motionPaused={motionPaused}
+            onBackCategory={() =>
+              navigate(route.mode === 'pdf' ? '/kategori/pdf' : '/kategori/gambar')
+            }
           />
         )}
         {route.kind === 'youtube' && (

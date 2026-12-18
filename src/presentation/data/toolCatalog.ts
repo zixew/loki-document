@@ -204,6 +204,28 @@ export const TOOL_CATALOG: readonly ToolCatalogItem[] = [
     keywords: ['pisah', 'split', 'potong', 'rentang', 'halaman', 'zip'],
   },
   {
+    id: 'compress-pdf',
+    categories: ['pdf'],
+    path: '/kompres-pdf',
+    tintKey: 'pdf',
+    title: 'Kompres PDF',
+    description:
+      'Kecilkan ukuran berkas PDF dengan pilihan optimasi struktur atau kontrol DPI, kualitas JPEG, dan grayscale.',
+    iconId: 'compress-pdf',
+    keywords: ['kompres', 'compress', 'kecilkan', 'ukuran', 'pdf', 'dpi', 'grayscale', 'metadata'],
+  },
+  {
+    id: 'compress-image',
+    categories: ['gambar'],
+    path: '/kompres-gambar',
+    tintKey: 'webp',
+    title: 'Kompres Gambar',
+    description:
+      'Kompresi batch foto PNG, JPG, dan WebP dengan kontrol kualitas, ubah ukuran piksel, serta konversi format.',
+    iconId: 'compress-image',
+    keywords: ['kompres', 'compress', 'gambar', 'foto', 'png', 'jpg', 'webp', 'resize', 'kecilkan'],
+  },
+  {
     id: 'youtube-mp3',
     categories: ['youtube'],
     path: '/youtube-to-mp3',

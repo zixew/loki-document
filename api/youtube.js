@@ -1,4 +1,6 @@
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const PLAYLIST_ID_PATTERN = /^[A-Za-z0-9_-]{10,64}$/;
+const MAX_PLAYLIST_ITEMS = 25;
 const ALLOWED_WATCH_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
@@ -81,6 +83,117 @@ function extractVideoId(rawUrl) {
   }
 
   return VIDEO_ID_PATTERN.test(candidate) ? candidate : null;
+}
+
+function extractPlaylistId(rawInput) {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (PLAYLIST_ID_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+
+  let parsed;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_WATCH_HOSTS.has(host) && !ALLOWED_SHORT_HOSTS.has(host)) {
+    return null;
+  }
+
+  const candidate = parsed.searchParams.get('list') || '';
+  return PLAYLIST_ID_PATTERN.test(candidate) ? candidate : null;
+}
+
+function decodeXmlEntities(rawText) {
+  return String(rawText || '')
+    .replace(/&#(\d+);/g, (_match, dec) => {
+      const code = Number.parseInt(dec, 10);
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) {
+        return '';
+      }
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex) => {
+      const code = Number.parseInt(hex, 16);
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) {
+        return '';
+      }
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return '';
+      }
+    })
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function parseYouTubePlaylistXml(xml) {
+  const firstEntryIdx = xml.indexOf('<entry>');
+  const headerXml = firstEntryIdx >= 0 ? xml.slice(0, firstEntryIdx) : xml;
+  const feedTitleMatch = headerXml.match(/<title>([\s\S]*?)<\/title>/i);
+  const playlistTitle = feedTitleMatch
+    ? decodeXmlEntities(feedTitleMatch[1].trim()) || 'Playlist YouTube'
+    : 'Playlist YouTube';
+
+  const items = [];
+  const seenIds = new Set();
+  const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
+  let match;
+
+  while (
+    (match = entryRegex.exec(xml)) !== null &&
+    items.length < MAX_PLAYLIST_ITEMS
+  ) {
+    const entryXml = match[1];
+    const idMatch = entryXml.match(/<yt:videoId>([\s\S]*?)<\/yt:videoId>/i);
+    const videoId = idMatch ? idMatch[1].trim() : '';
+    if (!VIDEO_ID_PATTERN.test(videoId) || seenIds.has(videoId)) {
+      continue;
+    }
+    seenIds.add(videoId);
+
+    const titleMatch = entryXml.match(/<title>([\s\S]*?)<\/title>/i);
+    const authorMatch = entryXml.match(
+      /<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/i
+    );
+
+    items.push({
+      videoId,
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: titleMatch
+        ? decodeXmlEntities(titleMatch[1].trim()) || 'Video YouTube'
+        : 'Video YouTube',
+      authorName: authorMatch
+        ? decodeXmlEntities(authorMatch[1].trim()) || 'Kanal YouTube'
+        : 'Kanal YouTube',
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    });
+  }
+
+  return { playlistTitle, items };
 }
 
 function sendJson(res, status, payload) {
@@ -205,6 +318,74 @@ async function handleGetMetadata(req, res) {
     title: String(data.title || 'Video YouTube'),
     authorName: String(data.author_name || 'Kanal YouTube'),
     thumbnailUrl,
+  });
+}
+
+async function handleGetPlaylist(req, res) {
+  const requestUrl = new URL(req.url || '/api/youtube', 'http://localhost');
+  const rawPlaylist = requestUrl.searchParams.get('playlist') || '';
+  const playlistId = extractPlaylistId(rawPlaylist);
+
+  if (!playlistId) {
+    sendJson(res, 400, {
+      error:
+        'ID atau tautan playlist YouTube tidak valid. Gunakan tautan youtube.com/playlist?list=... yang valid.',
+      code: 'INVALID_PLAYLIST_ID',
+    });
+    return;
+  }
+
+  const feedUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`;
+
+  let upstream;
+  try {
+    upstream = await fetch(feedUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/atom+xml, application/xml, text/xml' },
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      sendJson(res, 504, {
+        error: 'Permintaan daftar playlist YouTube melebihi batas waktu. Coba lagi.',
+        code: 'YOUTUBE_PLAYLIST_TIMEOUT',
+      });
+      return;
+    }
+    sendJson(res, 502, {
+      error: 'Gagal menghubungi layanan playlist YouTube. Coba beberapa saat lagi.',
+      code: 'YOUTUBE_PLAYLIST_UNREACHABLE',
+    });
+    return;
+  }
+
+  if (!upstream.ok) {
+    sendJson(res, upstream.status === 404 ? 404 : 502, {
+      error:
+        'Playlist YouTube tidak ditemukan, bersifat privat, atau tidak tersedia secara publik.',
+      code: 'YOUTUBE_PLAYLIST_UNAVAILABLE',
+    });
+    return;
+  }
+
+  let xml = '';
+  try {
+    xml = await upstream.text();
+  } catch {
+    sendJson(res, 502, {
+      error: 'Respons feed playlist YouTube tidak dapat dibaca.',
+      code: 'YOUTUBE_PLAYLIST_INVALID',
+    });
+    return;
+  }
+
+  const { playlistTitle, items } = parseYouTubePlaylistXml(xml);
+
+  sendJson(res, 200, {
+    ok: true,
+    playlistId,
+    playlistTitle,
+    items,
   });
 }
 
@@ -385,6 +566,11 @@ async function handlePostDownload(req, res) {
 
 export default async function handler(req, res) {
   if (req.method === 'GET') {
+    const requestUrl = new URL(req.url || '/api/youtube', 'http://localhost');
+    if (requestUrl.searchParams.has('playlist')) {
+      await handleGetPlaylist(req, res);
+      return;
+    }
     await handleGetMetadata(req, res);
     return;
   }

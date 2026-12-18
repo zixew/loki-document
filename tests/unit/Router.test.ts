@@ -115,6 +115,20 @@ describe('Client-Side Route Resolution', () => {
       title: 'Pisah Halaman PDF | LokiDocument',
     });
 
+    expect(resolveRoute('/kompres-pdf')).toEqual({
+      path: '/kompres-pdf',
+      kind: 'compress',
+      mode: 'pdf',
+      title: 'Kompres PDF | LokiDocument',
+    });
+
+    expect(resolveRoute('/kompres-gambar')).toEqual({
+      path: '/kompres-gambar',
+      kind: 'compress',
+      mode: 'image',
+      title: 'Kompres Gambar | LokiDocument',
+    });
+
     expect(resolveRoute('/youtube-to-mp3')).toEqual({
       path: '/youtube-to-mp3',
       kind: 'youtube',
@@ -191,7 +205,7 @@ describe('Client-Side Route Resolution', () => {
       title: 'Pusat Bantuan | LokiDocument',
     });
 
-    expect(ROUTES).toHaveLength(27);
+    expect(ROUTES).toHaveLength(29);
   });
 
   it('normalizes trailing slashes, uppercase paths, and query/hash fragments', () => {

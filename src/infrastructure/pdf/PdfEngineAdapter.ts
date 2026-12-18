@@ -1,5 +1,10 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 import type {
+  CompressedImageOutput,
+  ImageCompressionOptions,
+  PdfCompressionOptions,
+} from '@/domain/entities/Compression';
+import type {
   AnnotationColor,
   HighlightColor,
   ImageExportFormat,
@@ -14,8 +19,12 @@ import type {
   TextToPdfOptions,
 } from '@/domain/entities/Document';
 import type { ExcelSheetData, ExcelToPdfOptions } from '@/domain/entities/OfficeTools';
-import { ConversionFailedError, InvalidFileError } from '@/domain/errors/DomainError';
-import type { IPdfEngine } from '@/domain/ports/Engines';
+import {
+  CancelledError,
+  ConversionFailedError,
+  InvalidFileError,
+} from '@/domain/errors/DomainError';
+import type { IImageCompressor, IPdfEngine } from '@/domain/ports/Engines';
 import { ensurePdfJsWorker } from './PdfJsSetup';
 
 const A4_WIDTH = 595.28;
@@ -178,7 +187,141 @@ function isJpgBytes(bytes: Uint8Array): boolean {
   return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 }
 
-export class PdfEngineAdapter implements IPdfEngine {
+function isWebpBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  );
+}
+
+function detectImageExtension(
+  bytes: Uint8Array,
+  mimeType: string,
+  fileName: string
+): 'png' | 'jpg' | 'webp' {
+  if (isPngBytes(bytes)) {
+    return 'png';
+  }
+  if (isJpgBytes(bytes)) {
+    return 'jpg';
+  }
+  if (isWebpBytes(bytes)) {
+    return 'webp';
+  }
+  const lowerMime = mimeType.toLowerCase();
+  if (lowerMime === 'image/jpeg' || lowerMime === 'image/jpg') {
+    return 'jpg';
+  }
+  if (lowerMime === 'image/webp') {
+    return 'webp';
+  }
+  const dot = fileName.lastIndexOf('.');
+  const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  if (ext === 'jpg' || ext === 'jpeg') {
+    return 'jpg';
+  }
+  if (ext === 'webp') {
+    return 'webp';
+  }
+  return 'png';
+}
+
+function applyGrayscaleToContext(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = Math.round(
+      0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+    );
+    data[i] = lum;
+    data[i + 1] = lum;
+    data[i + 2] = lum;
+  }
+  ctx.putImageData(imageData, 0, 0);
+}
+
+function computeTargetDimensions(
+  origW: number,
+  origH: number,
+  options: ImageCompressionOptions
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.round(origW));
+  const safeH = Math.max(1, Math.round(origH));
+
+  if (options.resizePreset === 'original') {
+    return { width: safeW, height: safeH };
+  }
+
+  if (
+    options.resizePreset === '1920' ||
+    options.resizePreset === '1280' ||
+    options.resizePreset === '800'
+  ) {
+    const maxEdge = Number(options.resizePreset);
+    const longest = Math.max(safeW, safeH);
+    if (longest <= maxEdge) {
+      return { width: safeW, height: safeH };
+    }
+    const scale = maxEdge / longest;
+    return {
+      width: Math.max(1, Math.round(safeW * scale)),
+      height: Math.max(1, Math.round(safeH * scale)),
+    };
+  }
+
+  const reqW =
+    options.customWidth && options.customWidth > 0
+      ? Math.min(12000, Math.round(options.customWidth))
+      : undefined;
+  const reqH =
+    options.customHeight && options.customHeight > 0
+      ? Math.min(12000, Math.round(options.customHeight))
+      : undefined;
+
+  if (!reqW && !reqH) {
+    return { width: safeW, height: safeH };
+  }
+
+  if (options.lockAspectRatio) {
+    if (reqW && reqH) {
+      const scale = Math.min(reqW / safeW, reqH / safeH);
+      return {
+        width: Math.max(1, Math.round(safeW * scale)),
+        height: Math.max(1, Math.round(safeH * scale)),
+      };
+    }
+    if (reqW) {
+      const scale = reqW / safeW;
+      return {
+        width: reqW,
+        height: Math.max(1, Math.round(safeH * scale)),
+      };
+    }
+    const scale = (reqH as number) / safeH;
+    return {
+      width: Math.max(1, Math.round(safeW * scale)),
+      height: reqH as number,
+    };
+  }
+
+  return {
+    width: reqW ?? safeW,
+    height: reqH ?? safeH,
+  };
+}
+
+export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
   public async getPageCount(bytes: Uint8Array): Promise<number> {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
     return doc.getPageCount();
@@ -880,5 +1023,226 @@ export class PdfEngineAdapter implements IPdfEngine {
     }
 
     return outputs;
+  }
+
+  public async compressPdf(
+    bytes: Uint8Array,
+    options: PdfCompressionOptions,
+    onProgress?: (progress0to1: number, message: string) => void,
+    signal?: AbortSignal
+  ): Promise<Uint8Array> {
+    if (signal?.aborted) {
+      throw new CancelledError();
+    }
+
+    if (options.engineMode === 'structure') {
+      onProgress?.(0.25, 'Membaca struktur objek dokumen PDF...');
+      const doc = await PDFDocument.load(bytes, {
+        ignoreEncryption: true,
+        updateMetadata: false,
+      });
+
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+
+      if (options.stripMetadata) {
+        doc.setTitle('');
+        doc.setAuthor('');
+        doc.setSubject('');
+        doc.setKeywords([]);
+        doc.setProducer('');
+        doc.setCreator('');
+      }
+
+      onProgress?.(0.75, 'Mengoptimalkan aliran objek PDF...');
+      const saved = await doc.save({
+        useObjectStreams: true,
+        addDefaultPage: false,
+      });
+      onProgress?.(1, 'Optimasi struktur PDF selesai.');
+      return saved;
+    }
+
+    onProgress?.(0.05, 'Memuat dokumen PDF untuk kompresi gambar & DPI...');
+    const pdfjs = ensurePdfJsWorker();
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdfDoc = await loadingTask.promise;
+
+    try {
+      const outDoc = await PDFDocument.create();
+      const clampedQuality = Math.max(0.3, Math.min(0.95, options.jpegQuality));
+      const scale = Math.max(0.5, options.dpi / 72);
+      const totalPages = pdfDoc.numPages;
+
+      for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+        if (signal?.aborted) {
+          throw new CancelledError();
+        }
+
+        const page = await pdfDoc.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const renderViewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(renderViewport.width));
+        canvas.height = Math.max(1, Math.floor(renderViewport.height));
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new ConversionFailedError(
+            'Konteks kanvas 2D tidak tersedia untuk mengompresi halaman PDF.'
+          );
+        }
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({
+          canvas,
+          canvasContext: ctx,
+          viewport: renderViewport,
+        }).promise;
+
+        if (options.grayscale) {
+          applyGrayscaleToContext(ctx, canvas.width, canvas.height);
+        }
+
+        const jpgBlob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((res) => resolve(res), 'image/jpeg', clampedQuality)
+        );
+        if (!jpgBlob) {
+          throw new ConversionFailedError(
+            `Gagal menyandikan ulang halaman ${pageNum} ke JPEG.`
+          );
+        }
+
+        const jpgBytes = new Uint8Array(await jpgBlob.arrayBuffer());
+        const embedded = await outDoc.embedJpg(jpgBytes);
+        const outPage = outDoc.addPage([baseViewport.width, baseViewport.height]);
+        outPage.drawImage(embedded, {
+          x: 0,
+          y: 0,
+          width: baseViewport.width,
+          height: baseViewport.height,
+        });
+
+        onProgress?.(
+          0.1 + 0.8 * (pageNum / totalPages),
+          `Mengompresi halaman ${pageNum} dari ${totalPages} (${options.dpi} DPI)...`
+        );
+      }
+
+      if (options.stripMetadata) {
+        outDoc.setTitle('');
+        outDoc.setAuthor('');
+        outDoc.setSubject('');
+        outDoc.setKeywords([]);
+        outDoc.setProducer('');
+        outDoc.setCreator('');
+      }
+
+      onProgress?.(0.95, 'Menyusun berkas PDF hasil kompresi...');
+      const saved = await outDoc.save({ useObjectStreams: true });
+      onProgress?.(1, 'Kompresi PDF selesai.');
+      return saved;
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
+  public async compressImage(
+    image: ImageInputItem,
+    options: ImageCompressionOptions
+  ): Promise<CompressedImageOutput> {
+    if (!image.bytes || image.bytes.byteLength === 0) {
+      throw new InvalidFileError(`Berkas gambar "${image.name}" kosong dan tidak valid.`);
+    }
+
+    const originalExt = detectImageExtension(
+      image.bytes,
+      image.mimeType,
+      image.name
+    );
+    const targetExt: 'png' | 'jpg' | 'webp' =
+      options.outputFormat === 'original' ? originalExt : options.outputFormat;
+    const targetMime = MIME_BY_IMAGE_FORMAT[targetExt];
+
+    const copy = new Uint8Array(image.bytes);
+    const sourceBlob = new Blob([copy], {
+      type: image.mimeType || MIME_BY_IMAGE_FORMAT[originalExt],
+    });
+    const objectUrl = URL.createObjectURL(sourceBlob);
+
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () =>
+          reject(
+            new InvalidFileError(
+              `Gagal memuat berkas gambar "${image.name}" untuk dikompresi.`
+            )
+          );
+        el.src = objectUrl;
+      });
+
+      const origW = img.naturalWidth || img.width;
+      const origH = img.naturalHeight || img.height;
+      const { width: targetW, height: targetH } = computeTargetDimensions(
+        origW,
+        origH,
+        options
+      );
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new ConversionFailedError(
+          'Konteks kanvas 2D tidak tersedia untuk mengompresi gambar.'
+        );
+      }
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      if (targetExt === 'jpg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      if (options.grayscale) {
+        applyGrayscaleToContext(ctx, targetW, targetH);
+      }
+
+      const clampedQuality = Math.max(0.1, Math.min(1, options.quality));
+      const exportQuality = targetExt === 'png' ? undefined : clampedQuality;
+
+      const outBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((res) => resolve(res), targetMime, exportQuality)
+      );
+
+      if (!outBlob) {
+        throw new ConversionFailedError(
+          `Gagal mengompresi gambar "${image.name}" ke format ${targetExt.toUpperCase()}.`
+        );
+      }
+
+      const outBytes = new Uint8Array(await outBlob.arrayBuffer());
+      return {
+        bytes: outBytes,
+        mimeType: targetMime,
+        extension: targetExt,
+        width: targetW,
+        height: targetH,
+      };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
   }
 }

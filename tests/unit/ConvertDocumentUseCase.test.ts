@@ -110,6 +110,7 @@ function createRealPdfEngineWithRenderStub(
     applyEditsAndExport: (s, p, a) => real.applyEditsAndExport(s, p, a),
     mergePdfs: (f) => real.mergePdfs(f),
     splitPdf: (b, r) => real.splitPdf(b, r),
+    compressPdf: (b, o, p, s) => real.compressPdf(b, o, p, s),
   };
 }
 

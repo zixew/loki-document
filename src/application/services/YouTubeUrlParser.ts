@@ -1,6 +1,9 @@
+import type { YouTubeBulkParseResult } from '@/domain/entities/YouTubeMedia';
 import { InvalidFileError } from '@/domain/errors/DomainError';
 
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+const PLAYLIST_ID_PATTERN = /^[A-Za-z0-9_-]{10,64}$/;
+export const MAX_YOUTUBE_BULK_ITEMS = 25;
 const ALLOWED_WATCH_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
@@ -67,6 +70,74 @@ export class YouTubeUrlParser {
   public static normalizeWatchUrl(rawUrl: string): string {
     const videoId = YouTubeUrlParser.extractVideoId(rawUrl);
     return `https://www.youtube.com/watch?v=${videoId}`;
+  }
+
+  public static extractPlaylistId(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const withProtocol = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(withProtocol);
+    } catch {
+      return null;
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_WATCH_HOSTS.has(host) && !ALLOWED_SHORT_HOSTS.has(host)) {
+      return null;
+    }
+
+    const candidate = parsed.searchParams.get('list') ?? '';
+    return PLAYLIST_ID_PATTERN.test(candidate) ? candidate : null;
+  }
+
+  public static parseBulkInput(rawText: string): YouTubeBulkParseResult {
+    const tokens = rawText
+      .split(/[\r\n,\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    if (tokens.length === 0) {
+      throw new InvalidFileError(
+        'Masukkan minimal satu tautan video atau tautan playlist YouTube.'
+      );
+    }
+
+    if (tokens.length === 1) {
+      const playlistId = YouTubeUrlParser.extractPlaylistId(tokens[0]);
+      if (playlistId) {
+        return { kind: 'playlist', playlistId };
+      }
+    }
+
+    const seenIds = new Set<string>();
+    const urls: string[] = [];
+    const invalidLines: string[] = [];
+
+    for (const token of tokens) {
+      try {
+        const videoId = YouTubeUrlParser.extractVideoId(token);
+        if (!seenIds.has(videoId) && urls.length < MAX_YOUTUBE_BULK_ITEMS) {
+          seenIds.add(videoId);
+          urls.push(`https://www.youtube.com/watch?v=${videoId}`);
+        }
+      } catch {
+        invalidLines.push(token);
+      }
+    }
+
+    return { kind: 'videos', urls, invalidLines };
   }
 
   public static parseTimestampToSeconds(

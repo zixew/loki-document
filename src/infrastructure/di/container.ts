@@ -1,4 +1,5 @@
 import { PageRangeParser } from '@/application/services/PageRangeParser';
+import { CompressFilesUseCase } from '@/application/use-cases/CompressFilesUseCase';
 import { ConvertDocumentUseCase } from '@/application/use-cases/ConvertDocumentUseCase';
 import { CreateSamplePdfUseCase } from '@/application/use-cases/CreateSamplePdfUseCase';
 import { EditPdfUseCase } from '@/application/use-cases/EditPdfUseCase';
@@ -46,4 +47,9 @@ export const container = {
   requestYouTubeDownloadUseCase: new RequestYouTubeDownloadUseCase(youtubeGateway),
   wordToolsUseCase: new WordToolsUseCase(docxEngine),
   excelToolsUseCase: new ExcelToolsUseCase(xlsxEngine, pdfEngine),
+  compressFilesUseCase: new CompressFilesUseCase(
+    pdfEngine,
+    pdfEngine,
+    archiveEngine
+  ),
 };

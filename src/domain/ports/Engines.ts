@@ -1,4 +1,9 @@
 import type {
+  CompressedImageOutput,
+  ImageCompressionOptions,
+  PdfCompressionOptions,
+} from '../entities/Compression';
+import type {
   ArchiveEntry,
   ImageExportFormat,
   ImageInputItem,
@@ -54,6 +59,19 @@ export interface IPdfEngine {
   ): Promise<Uint8Array>;
   mergePdfs(files: Uint8Array[]): Promise<Uint8Array>;
   splitPdf(bytes: Uint8Array, ranges: SplitRange[]): Promise<Uint8Array[]>;
+  compressPdf(
+    bytes: Uint8Array,
+    options: PdfCompressionOptions,
+    onProgress?: (progress0to1: number, message: string) => void,
+    signal?: AbortSignal
+  ): Promise<Uint8Array>;
+}
+
+export interface IImageCompressor {
+  compressImage(
+    image: ImageInputItem,
+    options: ImageCompressionOptions
+  ): Promise<CompressedImageOutput>;
 }
 
 export interface IOcrEngine {

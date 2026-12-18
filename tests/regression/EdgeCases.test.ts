@@ -209,6 +209,7 @@ describe('Regression & Edge Cases', () => {
         applyEditsAndExport: vi.fn(),
         mergePdfs: vi.fn(),
         splitPdf: vi.fn(),
+        compressPdf: vi.fn(),
       };
 
       const ocrEngine: IOcrEngine = {

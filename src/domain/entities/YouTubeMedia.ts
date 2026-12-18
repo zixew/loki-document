@@ -39,3 +39,13 @@ export interface YouTubeDownloadResult {
   mode: YouTubeMode;
   qualityLabel: string;
 }
+
+export interface YouTubePlaylistResult {
+  playlistId: string;
+  playlistTitle: string;
+  items: YouTubeMetadata[];
+}
+
+export type YouTubeBulkParseResult =
+  | { kind: 'playlist'; playlistId: string }
+  | { kind: 'videos'; urls: string[]; invalidLines: string[] };
