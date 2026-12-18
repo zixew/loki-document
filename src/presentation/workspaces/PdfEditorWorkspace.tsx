@@ -609,6 +609,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       return;
     }
 
+    // Prevent browser from blurring the newly mounted inline <textarea> on pointerup
+    e.preventDefault();
+
     // Single-click placement tools: text, note, image, signature
     const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     let created: PdfAnnotation | null = null;
@@ -1111,27 +1114,66 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   return (
     <section className="workspace-page" aria-labelledby="editor-heading">
-      <div className="workspace-hero">
-        <div className="workspace-hero-top">
-          {onBackHome && (
+      {pages.length === 0 ? (
+        <div className="workspace-hero">
+          <div className="workspace-hero-top">
+            {onBackHome && (
+              <button
+                type="button"
+                className="btn-back-home"
+                onClick={onBackHome}
+              >
+                {t.common.backToHome}
+              </button>
+            )}
+            <div className="workspace-hero-badge">
+              <ToolIcon id="editor" />
+              <span>PDF</span>
+            </div>
+          </div>
+          <h1 id="editor-heading" className="workspace-title">
+            {te.heading}
+          </h1>
+          <p className="workspace-subtitle">{te.subtitle}</p>
+        </div>
+      ) : (
+        <div className="adobe-top-bar">
+          <div className="adobe-file-meta">
+            {onBackHome && (
+              <button
+                type="button"
+                className="btn-back-home"
+                onClick={onBackHome}
+              >
+                {t.common.backToHome}
+              </button>
+            )}
+            <h1 id="editor-heading" className="adobe-compact-title">
+              {fileName}
+            </h1>
+            <span className="control-help">
+              {fmt(te.docStats, { pages: pages.length, annotations: annotations.length })}
+            </span>
+          </div>
+          <div className="adobe-top-actions">
             <button
               type="button"
-              className="btn-back-home"
-              onClick={onBackHome}
+              className="btn-secondary btn-sm"
+              onClick={() => fileInputRef.current?.click()}
             >
-              {t.common.backToHome}
+              {te.openPdfButton}
             </button>
-          )}
-          <div className="workspace-hero-badge">
-            <ToolIcon id="editor" />
-            <span>{te.heading}</span>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => void handleExport()}
+              disabled={isExporting}
+            >
+              {isExporting ? te.exportingButton : te.exportButton}
+            </button>
           </div>
         </div>
-        <h1 id="editor-heading" className="workspace-title">
-          {te.heading}
-        </h1>
-        <p className="workspace-subtitle">{te.subtitle}</p>
-      </div>
+      )}
 
       <input
         ref={fileInputRef}
@@ -1160,34 +1202,6 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           e.target.value = '';
         }}
       />
-
-      {pages.length > 0 && (
-        <div className="adobe-top-bar">
-          <div className="adobe-file-meta">
-            <strong>{fileName}</strong>
-            <span className="control-help">
-              {fmt(te.docStats, { pages: pages.length, annotations: annotations.length })}
-            </span>
-          </div>
-          <div className="adobe-top-actions">
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {te.openPdfButton}
-            </button>
-            <button
-              type="button"
-              className="btn-primary btn-sm"
-              onClick={() => void handleExport()}
-              disabled={isExporting}
-            >
-              {isExporting ? te.exportingButton : te.exportButton}
-            </button>
-          </div>
-        </div>
-      )}
 
       {errorMessage && (
         <div className="state-panel state-panel--error" role="alert">
@@ -1259,6 +1273,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   onClick={() => {
                     setTool(tb.id);
                     if (tb.id !== 'select') {
+                      setSelectedAnnotationId(null);
                       setEditingAnnotationId(null);
                     }
                   }}
@@ -1447,23 +1462,32 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   <div
                     ref={canvasRef}
                     className={`editor-page-canvas ${canvasCursorClass}`}
-                    style={{ width: `${Math.round(580 * zoom)}px` }}
+                    style={{
+                      width: `${Math.round(520 * zoom)}px`,
+                      transform:
+                        selectedPage.rotation !== 0
+                          ? `rotate(${selectedPage.rotation}deg)`
+                          : undefined,
+                    }}
                     onPointerDown={handleCanvasPointerDown}
                     onPointerMove={handleCanvasPointerMove}
                     onPointerUp={handleCanvasPointerUp}
                   >
-                    {activePreviewUrl ? (
+                    {selectedPage.sourcePageIndex === null ? (
+                      <div className="editor-blank-canvas">
+                        <strong>{te.blankPageCanvasTitle}</strong>
+                        <small>{te.blankPageCanvasHint}</small>
+                      </div>
+                    ) : activePreviewUrl ? (
                       <img
                         src={activePreviewUrl}
                         alt={fmt(te.canvasAlt, { label: selectedPage.label })}
                         className="editor-page-img"
-                        style={{ transform: `rotate(${selectedPage.rotation}deg)` }}
                         draggable={false}
                       />
                     ) : (
                       <div className="editor-blank-canvas">
-                        <span>{te.blankPageCanvasTitle}</span>
-                        <small>{te.blankPageCanvasHint}</small>
+                        <span>{te.previewLoadingTitle}</span>
                       </div>
                     )}
 
@@ -1493,11 +1517,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                             title={item.text}
                             onPointerDown={(e) => {
                               if (tool === 'edit-text') {
+                                e.preventDefault();
                                 e.stopPropagation();
                                 handleStartEditExistingText(item);
                               }
                             }}
                             onDoubleClick={(e) => {
+                              e.preventDefault();
                               e.stopPropagation();
                               handleStartEditExistingText(item);
                             }}
@@ -1764,7 +1790,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
                           {ann.type === 'whiteout' && (
                             <div
-                              className="adobe-ann-fill"
+                              className="adobe-ann-fill adobe-ann-whiteout"
                               style={{ backgroundColor: ann.coverColorHex ?? '#FFFFFF' }}
                             />
                           )}
