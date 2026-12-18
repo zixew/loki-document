@@ -1017,8 +1017,11 @@ export interface Messages {
       remoteSupportDesc: string;
       storageTitle: string;
       storageDesc: string;
+      storageThemeLabel: string;
       storageThemeDesc: string;
+      storageLocaleLabel: string;
       storageLocaleDesc: string;
+      storageTicketsLabel: string;
       storageTicketsDesc: string;
       clearLocalSettings: string;
       clearedNotice: string;

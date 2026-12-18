@@ -62,15 +62,18 @@ export const PrivacyWorkspace: React.FC<PrivacyWorkspaceProps> = ({
 
   const storageRows = [
     {
-      key: LOCAL_STORAGE_KEYS[0],
+      id: LOCAL_STORAGE_KEYS[0],
+      label: t.privacy.page.storageThemeLabel,
       desc: t.privacy.page.storageThemeDesc,
     },
     {
-      key: LOCAL_STORAGE_KEYS[1],
+      id: LOCAL_STORAGE_KEYS[1],
+      label: t.privacy.page.storageLocaleLabel,
       desc: t.privacy.page.storageLocaleDesc,
     },
     {
-      key: LOCAL_STORAGE_KEYS[2],
+      id: LOCAL_STORAGE_KEYS[2],
+      label: t.privacy.page.storageTicketsLabel,
       desc: t.privacy.page.storageTicketsDesc,
     },
   ];
@@ -330,7 +333,7 @@ export const PrivacyWorkspace: React.FC<PrivacyWorkspaceProps> = ({
           >
             {storageRows.map((row) => (
               <div
-                key={row.key}
+                key={row.id}
                 style={{
                   padding: 'var(--space-3) var(--space-4)',
                   borderRadius: 'var(--radius-md)',
@@ -340,13 +343,12 @@ export const PrivacyWorkspace: React.FC<PrivacyWorkspaceProps> = ({
               >
                 <dt
                   style={{
-                    fontFamily: 'var(--font-mono)',
                     fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                     color: 'var(--ink-primary)',
                   }}
                 >
-                  {row.key}
+                  {row.label}
                 </dt>
                 <dd
                   style={{
