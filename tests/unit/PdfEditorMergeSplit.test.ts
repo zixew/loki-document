@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { PDFDocument, degrees } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream, degrees } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { screenToPageNormalized } from '@/application/services/CoordinateMapper';
 import { EditPdfUseCase } from '@/application/use-cases/EditPdfUseCase';
@@ -394,6 +394,105 @@ describe('PDF Editor, Merge, and Split (Real pdf-lib Verification)', () => {
 
       const parsed = await PDFDocument.load(artifact.bytes);
       expect(parsed.getPageCount()).toBe(1);
+    });
+
+    it('natively strips edited and deleted text operators from the PDF content stream instead of only covering them', async () => {
+      const doc = await PDFDocument.create();
+      const page = doc.addPage([595, 842]);
+      page.drawText('Teks Lama Asli', { x: 50, y: 760, size: 16 });
+      page.drawText('Baris Yang Dihapus', { x: 50, y: 700, size: 12 });
+      page.drawText('Baris Tetap Ada', { x: 50, y: 640, size: 12 });
+      const sourceBytes = await doc.save();
+
+      const pages: PdfPageItem[] = [
+        {
+          id: 'p-native',
+          sourcePageIndex: 0,
+          rotation: 0,
+          thumbnailDataUrl: null,
+          label: 'Halaman 1',
+        },
+      ];
+
+      // Edit line 1 ('Teks Lama Asli' at y=760 -> topY ~ 66/842) and erase line 2 ('Baris Yang Dihapus' at y=700 -> topY ~ 130/842)
+      const edits: PdfAnnotation[] = [
+        {
+          id: 'ann-edit-1',
+          pageId: 'p-native',
+          type: 'text-edit',
+          x: 50 / 595,
+          y: (842 - 776) / 842,
+          width: 140 / 595,
+          height: 22 / 842,
+          originalRect: {
+            x: 50 / 595,
+            y: (842 - 776) / 842,
+            width: 140 / 595,
+            height: 22 / 842,
+          },
+          text: 'Teks Baru Hasil Edit',
+          fontSize: 16,
+          fontFamily: 'helvetica',
+          color: 'ink',
+        },
+        {
+          id: 'ann-erase-2',
+          pageId: 'p-native',
+          type: 'whiteout',
+          x: 50 / 595,
+          y: (842 - 714) / 842,
+          width: 150 / 595,
+          height: 18 / 842,
+          coverColorHex: '#FFFFFF',
+        },
+      ];
+
+      const artifact = await editUseCase.exportEditedPdf(
+        'native-edit.pdf',
+        sourceBytes,
+        pages,
+        edits
+      );
+
+      // Inspect the literal PDF content stream bytes directly via pdf-lib!
+      const parsedOut = await PDFDocument.load(artifact.bytes);
+      const outPage = parsedOut.getPage(0);
+      const contents = outPage.node.Contents();
+      const chunks: string[] = [];
+      const pushStream = (s: PDFRawStream) => {
+        const bytes = decodePDFRawStream(s).decode();
+        chunks.push(new TextDecoder('latin1').decode(bytes));
+      };
+      if (contents instanceof PDFRawStream) {
+        pushStream(contents);
+      } else if (contents instanceof PDFArray) {
+        for (let i = 0; i < contents.size(); i += 1) {
+          const obj = contents.lookup(i);
+          if (obj instanceof PDFRawStream) {
+            pushStream(obj);
+          }
+        }
+      }
+      const rawStreamText = chunks.join('\n');
+      // pdf-lib encodes strings as hex (<...>) or literal ((...)); check hex & literal forms
+      const toHex = (s: string) =>
+        Array.from(s)
+          .map((c) => c.charCodeAt(0).toString(16).padStart(2, '0'))
+          .join('')
+          .toUpperCase();
+
+      expect(rawStreamText).not.toContain('Teks Lama Asli');
+      expect(rawStreamText.toUpperCase()).not.toContain(toHex('Teks Lama Asli'));
+      expect(rawStreamText).not.toContain('Baris Yang Dihapus');
+      expect(rawStreamText.toUpperCase()).not.toContain(toHex('Baris Yang Dihapus'));
+      expect(
+        rawStreamText.includes('Teks Baru Hasil Edit') ||
+          rawStreamText.toUpperCase().includes(toHex('Teks Baru Hasil Edit'))
+      ).toBe(true);
+      expect(
+        rawStreamText.includes('Baris Tetap Ada') ||
+          rawStreamText.toUpperCase().includes(toHex('Baris Tetap Ada'))
+      ).toBe(true);
     });
 
     it('merges two real multi-page PDF documents accurately', async () => {

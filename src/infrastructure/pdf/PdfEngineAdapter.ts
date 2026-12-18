@@ -1,4 +1,8 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
+import {
+  removeTextFromPageContentStream,
+  type PdfPointRect,
+} from './PdfContentStreamEditor';
 import type {
   CompressedImageOutput,
   ImageCompressionOptions,
@@ -1410,6 +1414,44 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
       const { width, height } = targetPage.getSize();
       const pageAnnotations = annotations.filter((ann) => ann.pageId === item.id);
 
+      // Attempt native PDF content-stream removal for edited/erased existing text so
+      // old text is genuinely removed from the PDF (not merely covered with a white box).
+      const streamTargets: PdfPointRect[] = [];
+      const annTargetIndex = new Map<string, number>();
+      if (item.sourcePageIndex !== null) {
+        for (const ann of pageAnnotations) {
+          if (ann.type === 'text-edit') {
+            const r = ann.originalRect ?? {
+              x: Math.max(0, Math.min(0.98, ann.x)),
+              y: Math.max(0, Math.min(0.98, ann.y)),
+              width: ann.width ?? 0.24,
+              height: ann.height ?? 0.028,
+            };
+            annTargetIndex.set(ann.id, streamTargets.length);
+            streamTargets.push({
+              x: r.x * width,
+              y: height - (r.y + r.height) * height,
+              width: r.width * width,
+              height: r.height * height,
+            });
+          } else if (ann.type === 'whiteout' && ann.id.startsWith('ann-erase-')) {
+            const rw = ann.width ?? 0.2;
+            const rh = ann.height ?? 0.03;
+            annTargetIndex.set(ann.id, streamTargets.length);
+            streamTargets.push({
+              x: ann.x * width,
+              y: height - (ann.y + rh) * height,
+              width: rw * width,
+              height: rh * height,
+            });
+          }
+        }
+      }
+      const strippedTargetIndices =
+        streamTargets.length > 0
+          ? removeTextFromPageContentStream(outDoc, targetPage, streamTargets)
+          : new Set<number>();
+
       for (const ann of pageAnnotations) {
         const clampedX = Math.max(0, Math.min(0.98, ann.x));
         const clampedY = Math.max(0, Math.min(0.98, ann.y));
@@ -1445,6 +1487,11 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
             opacity,
           });
         } else if (ann.type === 'whiteout') {
+          const targetIdx = annTargetIndex.get(ann.id);
+          if (targetIdx !== undefined && strippedTargetIndices.has(targetIdx)) {
+            // Native PDF text operator was already removed from the page stream — no white patch needed!
+            continue;
+          }
           const rectW = Math.max(10, (ann.width ?? 0.22) * width);
           const rectH = Math.max(8, (ann.height ?? 0.04) * height);
           const coverColor = parseHexRgb(ann.coverColorHex) ?? rgb(1, 1, 1);
@@ -1457,27 +1504,33 @@ export class PdfEngineAdapter implements IPdfEngine, IImageCompressor {
             opacity: 1,
           });
         } else if (ann.type === 'text-edit') {
-          const cover = ann.originalRect ?? {
-            x: clampedX,
-            y: clampedY,
-            width: ann.width ?? 0.24,
-            height: ann.height ?? 0.028,
-          };
-          const pad = 2;
-          const coverX = Math.max(0, cover.x * width - pad);
-          const coverW = Math.min(width - coverX, cover.width * width + pad * 2);
-          const coverH = Math.max(10, cover.height * height + pad * 2);
-          const coverY = Math.max(0, height - (cover.y + cover.height) * height - pad);
-          const coverColor = parseHexRgb(ann.coverColorHex) ?? rgb(1, 1, 1);
+          const targetIdx = annTargetIndex.get(ann.id);
+          const wasNativelyStripped =
+            targetIdx !== undefined && strippedTargetIndices.has(targetIdx);
 
-          targetPage.drawRectangle({
-            x: coverX,
-            y: coverY,
-            width: Math.max(12, coverW),
-            height: coverH,
-            color: coverColor,
-            opacity: 1,
-          });
+          if (!wasNativelyStripped) {
+            const cover = ann.originalRect ?? {
+              x: clampedX,
+              y: clampedY,
+              width: ann.width ?? 0.24,
+              height: ann.height ?? 0.028,
+            };
+            const pad = 2;
+            const coverX = Math.max(0, cover.x * width - pad);
+            const coverW = Math.min(width - coverX, cover.width * width + pad * 2);
+            const coverH = Math.max(10, cover.height * height + pad * 2);
+            const coverY = Math.max(0, height - (cover.y + cover.height) * height - pad);
+            const coverColor = parseHexRgb(ann.coverColorHex) ?? rgb(1, 1, 1);
+
+            targetPage.drawRectangle({
+              x: coverX,
+              y: coverY,
+              width: Math.max(12, coverW),
+              height: coverH,
+              color: coverColor,
+              opacity: 1,
+            });
+          }
 
           const fontSize = Math.max(6, Math.min(72, ann.fontSize ?? 11));
           const font = pickFont(ann);
