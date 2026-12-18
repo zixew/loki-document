@@ -9,9 +9,8 @@ import { useArtifactBundleUrls, useArtifactUrl } from '../hooks/useObjectUrl';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
 interface MergeSplitWorkspaceProps {
+  mode: 'merge' | 'split';
   motionPaused: boolean;
-  initialMode?: 'merge' | 'split';
-  presetNonce?: number;
   onBackHome?: () => void;
 }
 
@@ -21,24 +20,18 @@ interface QueuedPdfItem {
 }
 
 export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
+  mode,
   motionPaused,
-  initialMode = 'merge',
-  presetNonce = 0,
   onBackHome,
 }) => {
   const mergeInputRef = useRef<HTMLInputElement>(null);
   const splitInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const [mode, setMode] = useState<'merge' | 'split'>(initialMode);
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-
-  useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode, presetNonce]);
 
   const [mergeQueue, setMergeQueue] = useState<QueuedPdfItem[]>([]);
   const [mergeOutputName, setMergeOutputName] = useState('LokiDocument-Gabungan.pdf');
@@ -282,88 +275,70 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
     ((mode === 'merge' && mergeQueue.length === 0) ||
       (mode === 'split' && !splitSource));
 
+  const pageHeading = mode === 'merge' ? 'Gabung PDF' : 'Pisah Halaman PDF';
+  const pageSubtitle =
+    mode === 'merge'
+      ? 'Atur urutan beberapa berkas PDF dan satukan menjadi satu dokumen bundel utuh langsung di peramban Anda.'
+      : 'Ekstrak rentang halaman tertentu dari berkas PDF menjadi dokumen terpisah atau arsip ZIP secara lokal.';
+
   return (
     <section
-      id="panel-merge"
-      role="tabpanel"
-      aria-labelledby="tab-merge"
+      id={mode === 'merge' ? 'panel-merge' : 'panel-split'}
+      aria-label={pageHeading}
       className="workspace-panel"
     >
-      <div className="workspace-header">
-        <div>
-          <h1 className="workspace-title">Gabung &amp; Pisah Halaman PDF</h1>
-          <p className="workspace-desc">
-            Susun beberapa berkas PDF menjadi satu bundel utuh atau pisahkan halaman
-            tertentu berdasarkan rentang halaman presisi.
-          </p>
-        </div>
-
-        <div className="dropzone-actions">
-          <div className="segmented" role="group" aria-label="Mode Gabung atau Pisah">
-            <button
-              type="button"
-              className="segmented-btn"
-              aria-pressed={mode === 'merge'}
-              disabled={isProcessing}
-              onClick={() => {
-                setMode('merge');
-                setErrorMessage('');
-              }}
-            >
-              Gabung PDF
-            </button>
-            <button
-              type="button"
-              className="segmented-btn"
-              aria-pressed={mode === 'split'}
-              disabled={isProcessing}
-              onClick={() => {
-                setMode('split');
-                setErrorMessage('');
-              }}
-            >
-              Pisah Halaman
-            </button>
+      <div className="tool-page-header">
+        {onBackHome && (
+          <button
+            type="button"
+            className="btn-ghost tool-page-back"
+            onClick={onBackHome}
+          >
+            &larr; Semua Alat
+          </button>
+        )}
+        <div className="tool-page-title-row">
+          <div
+            className={`tool-icon-frame tool-icon-frame--${mode} tool-page-icon-frame`}
+          >
+            <ToolIcon id={mode} />
           </div>
-          {onBackHome && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={onBackHome}
-            >
-              &larr; Semua Alat
-            </button>
-          )}
+          <div>
+            <h1 className="workspace-title">{pageHeading}</h1>
+            <p className="workspace-desc">{pageSubtitle}</p>
+          </div>
         </div>
       </div>
 
-      <input
-        ref={mergeInputRef}
-        type="file"
-        className="file-input-hidden"
-        multiple
-        accept=".pdf,application/pdf"
-        onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            void handleAddMergeFiles(e.target.files);
-          }
-          e.target.value = '';
-        }}
-      />
-
-      <input
-        ref={splitInputRef}
-        type="file"
-        className="file-input-hidden"
-        accept=".pdf,application/pdf"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) {
-            void handleLoadSplitFile(file);
-          }
-          e.target.value = '';
-        }}
-      />
+      {mode === 'merge' ? (
+        <input
+          ref={mergeInputRef}
+          type="file"
+          className="file-input-hidden"
+          multiple
+          accept=".pdf,application/pdf"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void handleAddMergeFiles(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
+      ) : (
+        <input
+          ref={splitInputRef}
+          type="file"
+          className="file-input-hidden"
+          accept=".pdf,application/pdf"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void handleLoadSplitFile(file);
+            }
+            e.target.value = '';
+          }}
+        />
+      )}
 
       {isProcessing && (
         <div className="workflow-focused-stage">
@@ -528,11 +503,8 @@ export const MergeSplitWorkspace: React.FC<MergeSplitWorkspaceProps> = ({
         <div className="workflow-upload-stage surface-pane">
           <div className="workflow-upload-head">
             <div className="workflow-upload-pill">
-              <ToolIcon
-                id={mode === 'merge' ? 'merge' : 'split'}
-                className="workflow-upload-icon"
-              />
-              <span>{mode === 'merge' ? 'Gabung PDF' : 'Pisah Halaman PDF'}</span>
+              <ToolIcon id={mode} className="workflow-upload-icon" />
+              <span>{pageHeading}</span>
             </div>
           </div>
 

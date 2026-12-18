@@ -344,7 +344,7 @@ export const SupportWorkspace: React.FC<SupportWorkspaceProps> = ({
             className="btn-secondary support-back-btn"
             onClick={onBackToTools}
           >
-            &larr; Kembali ke Alat Dokumen
+            &larr; Semua Alat
           </button>
         )}
       </div>

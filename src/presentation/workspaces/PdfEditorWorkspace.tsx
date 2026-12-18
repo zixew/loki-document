@@ -10,11 +10,13 @@ import { screenToPageNormalized } from '@/application/services/CoordinateMapper'
 import { DomainError } from '@/domain/errors/DomainError';
 import { container } from '@/infrastructure/di/container';
 import { GeneralLoader } from '../components/GeneralLoader';
+import { ToolIcon } from '../components/ToolIcons';
 import { useArtifactUrl } from '../hooks/useObjectUrl';
 import { formatBytes, readFileToDocumentInput } from '../utils/fileHelpers';
 
 interface PdfEditorWorkspaceProps {
   motionPaused?: boolean;
+  onBackHome?: () => void;
 }
 
 type EditorTool = 'select' | PdfAnnotationType;
@@ -35,6 +37,7 @@ const HIGHLIGHT_SWATCHES: Array<{ id: HighlightColor; label: string }> = [
 
 export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   motionPaused = false,
+  onBackHome,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -339,17 +342,32 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   return (
     <section
       id="panel-editor"
-      role="tabpanel"
-      aria-labelledby="tab-editor"
+      aria-label="Editor PDF"
       className="workspace-panel"
     >
-      <div className="workspace-header">
-        <div>
-          <h1 className="workspace-title">Editor Halaman &amp; Anotasi PDF</h1>
-          <p className="workspace-desc">
-            Susun ulang halaman, putar orientasi, sisipkan halaman kosong, lalu
-            tambahkan teks, sorotan, dan tanda tangan sebelum mengekspor PDF baru.
-          </p>
+      <div className="tool-page-header tool-page-header--split">
+        <div className="tool-page-header-main">
+          {onBackHome && (
+            <button
+              type="button"
+              className="btn-ghost tool-page-back"
+              onClick={onBackHome}
+            >
+              &larr; Semua Alat
+            </button>
+          )}
+          <div className="tool-page-title-row">
+            <div className="tool-icon-frame tool-icon-frame--editor tool-page-icon-frame">
+              <ToolIcon id="editor" />
+            </div>
+            <div>
+              <h1 className="workspace-title">Editor PDF</h1>
+              <p className="workspace-desc">
+                Susun ulang halaman, putar orientasi, sisipkan halaman kosong, lalu
+                tambahkan teks, sorotan, dan tanda tangan sebelum mengekspor PDF baru.
+              </p>
+            </div>
+          </div>
         </div>
         <div className="dropzone-actions">
           <input

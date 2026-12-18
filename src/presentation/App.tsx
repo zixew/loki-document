@@ -1,11 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import type { ConversionFormat, OcrMode } from '@/domain/entities/Document';
-import { TopBar, type WorkspaceId } from './components/TopBar';
+import { TopBar } from './components/TopBar';
+import { useRouter } from './hooks/useRouter';
 import { ConvertWorkspace } from './workspaces/ConvertWorkspace';
-import {
-  DashboardWorkspace,
-  type DashboardLaunchTarget,
-} from './workspaces/DashboardWorkspace';
+import { DashboardWorkspace } from './workspaces/DashboardWorkspace';
 import { MergeSplitWorkspace } from './workspaces/MergeSplitWorkspace';
 import { PdfEditorWorkspace } from './workspaces/PdfEditorWorkspace';
 import { SupportWorkspace } from './workspaces/SupportWorkspace';
@@ -18,20 +15,9 @@ function getInitialReducedMotion(): boolean {
 }
 
 export const App: React.FC = () => {
-  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>('dashboard');
+  const { route, navigate } = useRouter();
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [motionPaused, setMotionPaused] = useState<boolean>(getInitialReducedMotion);
-
-  const [convertPreset, setConvertPreset] = useState<{
-    format: ConversionFormat;
-    ocrMode: OcrMode;
-    nonce: number;
-  }>({ format: 'pdf-to-docx', ocrMode: 'auto', nonce: 0 });
-
-  const [mergePreset, setMergePreset] = useState<{
-    mode: 'merge' | 'split';
-    nonce: number;
-  }>({ mode: 'merge', nonce: 0 });
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -44,27 +30,24 @@ export const App: React.FC = () => {
     );
   }, [motionPaused]);
 
-  const handleLaunchTool = (target: DashboardLaunchTarget) => {
-    if (target.workspace === 'convert') {
-      setConvertPreset((prev) => ({
-        format: target.format ?? prev.format,
-        ocrMode: target.ocrMode ?? prev.ocrMode,
-        nonce: prev.nonce + 1,
-      }));
-    } else if (target.workspace === 'merge') {
-      setMergePreset((prev) => ({
-        mode: target.mergeMode ?? prev.mode,
-        nonce: prev.nonce + 1,
-      }));
+  const handleSupportClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
     }
-    setActiveWorkspace(target.workspace);
+    event.preventDefault();
+    navigate('/bantuan');
   };
 
   return (
     <div className="app-shell">
       <TopBar
-        activeWorkspace={activeWorkspace}
-        onSelectWorkspace={setActiveWorkspace}
+        onNavigate={navigate}
         theme={theme}
         onToggleTheme={() =>
           setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))
@@ -74,50 +57,60 @@ export const App: React.FC = () => {
       />
 
       <main className="main-stage">
-        {activeWorkspace === 'dashboard' && (
+        {route.kind === 'dashboard' && (
           <DashboardWorkspace
             motionPaused={motionPaused}
-            onLaunchTool={handleLaunchTool}
+            onNavigate={navigate}
           />
         )}
-        {activeWorkspace === 'convert' && (
+        {route.kind === 'convert' && (
           <ConvertWorkspace
+            key={route.format}
+            format={route.format}
             motionPaused={motionPaused}
-            initialFormat={convertPreset.format}
-            initialOcrMode={convertPreset.ocrMode}
-            presetNonce={convertPreset.nonce}
-            onBackHome={() => setActiveWorkspace('dashboard')}
+            onBackHome={() => navigate('/')}
           />
         )}
-        {activeWorkspace === 'editor' && (
-          <PdfEditorWorkspace motionPaused={motionPaused} />
+        {route.kind === 'editor' && (
+          <PdfEditorWorkspace
+            motionPaused={motionPaused}
+            onBackHome={() => navigate('/')}
+          />
         )}
-        {activeWorkspace === 'merge' && (
+        {route.kind === 'merge' && (
           <MergeSplitWorkspace
+            key="merge"
+            mode="merge"
             motionPaused={motionPaused}
-            initialMode={mergePreset.mode}
-            presetNonce={mergePreset.nonce}
-            onBackHome={() => setActiveWorkspace('dashboard')}
+            onBackHome={() => navigate('/')}
           />
         )}
-        {activeWorkspace === 'support' && (
+        {route.kind === 'split' && (
+          <MergeSplitWorkspace
+            key="split"
+            mode="split"
+            motionPaused={motionPaused}
+            onBackHome={() => navigate('/')}
+          />
+        )}
+        {route.kind === 'support' && (
           <SupportWorkspace
             motionPaused={motionPaused}
-            onBackToTools={() => setActiveWorkspace('dashboard')}
+            onBackToTools={() => navigate('/')}
           />
         )}
       </main>
 
-      {activeWorkspace !== 'support' && (
-        <button
-          type="button"
+      {route.kind !== 'support' && (
+        <a
+          href="/bantuan"
           className="floating-support-btn"
           aria-label="Buka Pusat Bantuan dan Layanan Pelanggan"
-          onClick={() => setActiveWorkspace('support')}
+          onClick={handleSupportClick}
         >
           <span className="floating-support-dot" aria-hidden="true" />
           <span>Butuh Bantuan?</span>
-        </button>
+        </a>
       )}
     </div>
   );

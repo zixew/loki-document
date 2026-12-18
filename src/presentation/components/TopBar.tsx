@@ -1,10 +1,8 @@
 import React from 'react';
-
-export type WorkspaceId = 'dashboard' | 'convert' | 'editor' | 'merge' | 'support';
+import type { RoutePath } from '../routing/routes';
 
 interface TopBarProps {
-  activeWorkspace: WorkspaceId;
-  onSelectWorkspace: (workspace: WorkspaceId) => void;
+  onNavigate: (path: RoutePath) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   motionPaused: boolean;
@@ -12,20 +10,33 @@ interface TopBarProps {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
-  activeWorkspace,
-  onSelectWorkspace,
+  onNavigate,
   theme,
   onToggleTheme,
   motionPaused,
   onToggleMotion,
 }) => {
+  const handleBrandClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onNavigate('/');
+  };
+
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <button
-          type="button"
+        <a
+          href="/"
           className="brand brand-btn"
-          onClick={() => onSelectWorkspace('dashboard')}
+          onClick={handleBrandClick}
           aria-label="Kembali ke Beranda LokiDocument"
         >
           <svg
@@ -53,71 +64,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="brand-name">LokiDocument</span>
             <span className="brand-sub">Editorial Print Studio</span>
           </div>
-        </button>
-
-        <nav
-          className="workspace-tabs"
-          role="tablist"
-          aria-label="Ruang kerja LokiDocument"
-        >
-          <button
-            type="button"
-            role="tab"
-            id="tab-dashboard"
-            aria-controls="panel-dashboard"
-            aria-selected={activeWorkspace === 'dashboard'}
-            className="workspace-tab"
-            onClick={() => onSelectWorkspace('dashboard')}
-          >
-            Beranda
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-convert"
-            aria-controls="panel-convert"
-            aria-selected={activeWorkspace === 'convert'}
-            className="workspace-tab"
-            onClick={() => onSelectWorkspace('convert')}
-          >
-            Konversi &amp; OCR
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-editor"
-            aria-controls="panel-editor"
-            aria-selected={activeWorkspace === 'editor'}
-            className="workspace-tab"
-            onClick={() => onSelectWorkspace('editor')}
-          >
-            Editor PDF
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-merge"
-            aria-controls="panel-merge"
-            aria-selected={activeWorkspace === 'merge'}
-            className="workspace-tab"
-            onClick={() => onSelectWorkspace('merge')}
-          >
-            Gabung &amp; Pisah
-          </button>
-        </nav>
+        </a>
 
         <div className="topbar-controls">
-          <button
-            type="button"
-            id="btn-support-hub"
-            className="icon-btn topbar-support-btn"
-            aria-pressed={activeWorkspace === 'support'}
-            onClick={() => onSelectWorkspace('support')}
-          >
-            <span className="topbar-support-dot" aria-hidden="true" />
-            <span>Pusat Bantuan</span>
-          </button>
-          <span className="topbar-divider" aria-hidden="true" />
           <button
             type="button"
             className="icon-btn"

@@ -288,7 +288,12 @@ describe('Regression & Edge Cases', () => {
           };
         });
 
-      render(React.createElement(ConvertWorkspace, { motionPaused: true }));
+      render(
+        React.createElement(ConvertWorkspace, {
+          format: 'pdf-to-docx',
+          motionPaused: true,
+        })
+      );
 
       fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh Nyata/i }));
       await waitFor(() => {
@@ -314,8 +319,13 @@ describe('Regression & Edge Cases', () => {
     });
 
     it('ConvertWorkspace: rejects unsupported file dropped onto dropzone', async () => {
-      render(React.createElement(ConvertWorkspace, { motionPaused: true }));
-      const dropzone = screen.getByText(/Pilih Dokumen Sumber/i).closest('.dropzone')!;
+      render(
+        React.createElement(ConvertWorkspace, {
+          format: 'pdf-to-docx',
+          motionPaused: true,
+        })
+      );
+      const dropzone = screen.getByText(/Pilih Berkas PDF/i).closest('.dropzone')!;
       const badFile = new File(['abc'], 'archive.zip', { type: 'application/zip' });
 
       fireEvent.drop(dropzone, {
@@ -390,8 +400,16 @@ describe('Regression & Edge Cases', () => {
       expect(screen.getByText(/1 halaman \| 0 anotasi/i)).toBeTruthy();
     });
 
-    it('MergeSplitWorkspace: generating Split output does NOT revoke active Merge download URL', async () => {
-      render(React.createElement(MergeSplitWorkspace, { motionPaused: true }));
+    it('MergeSplitWorkspace: dedicated merge and split pages generate independent outputs without cross-revoking URLs', async () => {
+      const mergeView = render(
+        React.createElement(MergeSplitWorkspace, {
+          mode: 'merge',
+          motionPaused: true,
+        })
+      );
+
+      // Dedicated merge page has no mode toggle for Pisah Halaman
+      expect(screen.queryByRole('button', { name: /Pisah Halaman/i })).toBeNull();
 
       // Add sample pair and merge
       fireEvent.click(screen.getByRole('button', { name: /Tambah Contoh PDF/i }));
@@ -406,19 +424,27 @@ describe('Regression & Edge Cases', () => {
       const mergeUrl = createdUrls[0];
       expect(mergeUrl).toBeDefined();
 
-      // Switch to Split mode and run split
-      fireEvent.click(screen.getByRole('button', { name: /Pisah Halaman/i }));
+      // Render dedicated Split page independently
+      const splitView = render(
+        React.createElement(MergeSplitWorkspace, {
+          mode: 'split',
+          motionPaused: true,
+        })
+      );
       fireEvent.click(screen.getByRole('button', { name: /Buat PDF Contoh Nyata/i }));
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Pisahkan Halaman/i })).not.toBeDisabled();
       });
       fireEvent.click(screen.getByRole('button', { name: /Pisahkan Halaman/i }));
       await waitFor(() => {
-        expect(screen.getByText(/Dokumen Anda siap diunduh/i)).toBeTruthy();
+        expect(screen.getAllByText(/Dokumen Anda siap diunduh/i).length).toBe(2);
       });
 
       // Merge URL must NOT have been revoked by Split completing
       expect(revokedUrls).not.toContain(mergeUrl);
+
+      splitView.unmount();
+      mergeView.unmount();
     });
   });
 });

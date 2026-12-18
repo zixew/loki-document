@@ -28,27 +28,166 @@ import {
 } from '../utils/fileHelpers';
 
 interface ConvertWorkspaceProps {
+  format: ConversionFormat;
   motionPaused: boolean;
-  initialFormat?: ConversionFormat;
-  initialOcrMode?: OcrMode;
-  presetNonce?: number;
   onBackHome?: () => void;
 }
 
-const FORMAT_OPTIONS: Array<{
-  id: ConversionFormat;
+interface ConvertToolConfig {
   title: string;
+  heading: string;
+  subtitle: string;
   ext: string;
   tag: string;
-}> = [
-  { id: 'pdf-to-docx', title: 'PDF ke Word', ext: '.docx', tag: 'PDF -> DOCX' },
-  { id: 'pdf-to-xlsx', title: 'PDF ke Excel', ext: '.xlsx', tag: 'PDF -> XLSX' },
-  { id: 'pdf-to-png', title: 'PDF ke PNG', ext: '.png / .zip', tag: 'PDF -> PNG' },
-  { id: 'pdf-to-jpg', title: 'PDF ke JPG', ext: '.jpg / .zip', tag: 'PDF -> JPG' },
-  { id: 'pdf-to-webp', title: 'PDF ke WebP', ext: '.webp / .zip', tag: 'PDF -> WEBP' },
-  { id: 'images-to-pdf', title: 'Gambar ke PDF', ext: '.pdf', tag: 'IMG -> PDF' },
-  { id: 'text-to-pdf', title: 'Teks / DOCX ke PDF', ext: '.pdf', tag: 'TEKS -> PDF' },
-];
+  tintKey: 'word' | 'excel' | 'png' | 'jpg' | 'webp' | 'pdf' | 'text';
+  accept: string;
+  allowMultiple: boolean;
+  acceptedExts: ReadonlySet<string>;
+  acceptedMimePrefixes: readonly string[];
+  dropTitle: string;
+  dropHint: string;
+  unsupportedHint: string;
+  supportsSamplePdf: boolean;
+}
+
+const PDF_EXTS = new Set(['pdf']);
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp']);
+const TEXT_EXTS = new Set(['docx', 'rtf', 'txt', 'md']);
+
+const CONVERT_TOOL_CONFIG: Record<ConversionFormat, ConvertToolConfig> = {
+  'pdf-to-docx': {
+    title: 'PDF ke Word',
+    heading: 'Konverter PDF ke Word',
+    subtitle:
+      'Ubah berkas PDF dan dokumen hasil pindai OCR menjadi berkas Word (.docx) yang siap disunting secara lokal.',
+    ext: '.docx',
+    tag: 'PDF -> DOCX',
+    tintKey: 'word',
+    accept: '.pdf,application/pdf',
+    allowMultiple: false,
+    acceptedExts: PDF_EXTS,
+    acceptedMimePrefixes: ['application/pdf'],
+    dropTitle: 'Pilih Berkas PDF',
+    dropHint:
+      'Unggah dokumen PDF untuk dikonversi ke Word (.docx) dengan dukungan OCR lokal.',
+    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
+    supportsSamplePdf: true,
+  },
+  'pdf-to-xlsx': {
+    title: 'PDF ke Excel',
+    heading: 'Konverter PDF ke Excel',
+    subtitle:
+      'Ekstrak tabel dan kolom angka dari PDF atau dokumen hasil pindai OCR ke lembar kerja Excel (.xlsx).',
+    ext: '.xlsx',
+    tag: 'PDF -> XLSX',
+    tintKey: 'excel',
+    accept: '.pdf,application/pdf',
+    allowMultiple: false,
+    acceptedExts: PDF_EXTS,
+    acceptedMimePrefixes: ['application/pdf'],
+    dropTitle: 'Pilih Berkas PDF',
+    dropHint:
+      'Unggah berkas PDF untuk mengekstrak struktur tabel ke Excel (.xlsx) secara lokal.',
+    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
+    supportsSamplePdf: true,
+  },
+  'pdf-to-png': {
+    title: 'PDF ke PNG',
+    heading: 'Konverter PDF ke PNG',
+    subtitle:
+      'Render setiap halaman PDF menjadi gambar PNG tajam pada resolusi 72, 150, atau 300 DPI.',
+    ext: '.png / .zip',
+    tag: 'PDF -> PNG',
+    tintKey: 'png',
+    accept: '.pdf,application/pdf',
+    allowMultiple: false,
+    acceptedExts: PDF_EXTS,
+    acceptedMimePrefixes: ['application/pdf'],
+    dropTitle: 'Pilih Berkas PDF',
+    dropHint:
+      'Unggah berkas PDF untuk merender halaman menjadi gambar PNG atau arsip ZIP.',
+    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
+    supportsSamplePdf: true,
+  },
+  'pdf-to-jpg': {
+    title: 'PDF ke JPG',
+    heading: 'Konverter PDF ke JPG',
+    subtitle:
+      'Ekspor halaman PDF menjadi gambar JPG dengan pengaturan resolusi DPI dan tingkat kompresi.',
+    ext: '.jpg / .zip',
+    tag: 'PDF -> JPG',
+    tintKey: 'jpg',
+    accept: '.pdf,application/pdf',
+    allowMultiple: false,
+    acceptedExts: PDF_EXTS,
+    acceptedMimePrefixes: ['application/pdf'],
+    dropTitle: 'Pilih Berkas PDF',
+    dropHint:
+      'Unggah berkas PDF untuk diekspor menjadi gambar JPG atau arsip ZIP secara lokal.',
+    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
+    supportsSamplePdf: true,
+  },
+  'pdf-to-webp': {
+    title: 'PDF ke WebP',
+    heading: 'Konverter PDF ke WebP',
+    subtitle:
+      'Konversi halaman PDF menjadi gambar WebP ringan untuk distribusi web dengan kualitas terukur.',
+    ext: '.webp / .zip',
+    tag: 'PDF -> WEBP',
+    tintKey: 'webp',
+    accept: '.pdf,application/pdf',
+    allowMultiple: false,
+    acceptedExts: PDF_EXTS,
+    acceptedMimePrefixes: ['application/pdf'],
+    dropTitle: 'Pilih Berkas PDF',
+    dropHint:
+      'Unggah berkas PDF untuk diekspor menjadi gambar WebP atau arsip ZIP secara lokal.',
+    unsupportedHint: 'Gunakan berkas berformat PDF (.pdf).',
+    supportsSamplePdf: true,
+  },
+  'images-to-pdf': {
+    title: 'Gambar ke PDF',
+    heading: 'Konverter Gambar ke PDF',
+    subtitle:
+      'Susun satu atau beberapa foto PNG, JPG, dan WebP menjadi berkas PDF dengan ukuran kertas, orientasi, dan margin.',
+    ext: '.pdf',
+    tag: 'IMG -> PDF',
+    tintKey: 'pdf',
+    accept: '.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp',
+    allowMultiple: true,
+    acceptedExts: IMAGE_EXTS,
+    acceptedMimePrefixes: ['image/png', 'image/jpeg', 'image/webp'],
+    dropTitle: 'Pilih Berkas Gambar',
+    dropHint:
+      'Pilih satu atau lebih gambar PNG, JPG, atau WebP untuk disusun menjadi satu dokumen PDF.',
+    unsupportedHint: 'Gunakan berkas gambar PNG, JPG, JPEG, atau WebP.',
+    supportsSamplePdf: false,
+  },
+  'text-to-pdf': {
+    title: 'Word / RTF / TXT ke PDF',
+    heading: 'Konverter Word / RTF / TXT ke PDF',
+    subtitle:
+      'Tata ulang dokumen Word (.docx), RTF, TXT, atau Markdown (.md) menjadi berkas PDF A4 atau US Letter.',
+    ext: '.pdf',
+    tag: 'TEKS -> PDF',
+    tintKey: 'text',
+    accept:
+      '.docx,.rtf,.txt,.md,text/plain,text/markdown,application/rtf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    allowMultiple: false,
+    acceptedExts: TEXT_EXTS,
+    acceptedMimePrefixes: [
+      'text/plain',
+      'text/markdown',
+      'application/rtf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ],
+    dropTitle: 'Pilih Dokumen Word atau Teks',
+    dropHint:
+      'Unggah berkas .docx, .rtf, .txt, atau .md untuk ditata menjadi berkas PDF secara lokal.',
+    unsupportedHint: 'Gunakan berkas .docx, .rtf, .txt, atau .md.',
+    supportsSamplePdf: false,
+  },
+};
 
 const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string; label: string }> = [
   { id: 'reading', num: '01', label: 'Baca' },
@@ -57,69 +196,24 @@ const PIPELINE_STEPS: Array<{ id: ConversionStage; num: string; label: string }>
   { id: 'exporting', num: '04', label: 'Ekspor' },
 ];
 
-const ACCEPTED_EXTENSIONS = new Set([
-  'pdf',
-  'docx',
-  'png',
-  'jpg',
-  'jpeg',
-  'webp',
-  'txt',
-  'md',
-  'rtf',
-]);
-
-function isSupportedFile(file: File): boolean {
+function isFileSupportedForTool(file: File, config: ConvertToolConfig): boolean {
   const ext = getFileExtension(file.name);
-  if (ACCEPTED_EXTENSIONS.has(ext)) {
+  if (config.acceptedExts.has(ext)) {
     return true;
   }
-  return (
-    file.type === 'application/pdf' ||
-    file.type.startsWith('image/') ||
-    file.type === 'text/plain' ||
-    file.type === 'text/markdown' ||
-    file.type === 'application/rtf'
-  );
-}
-
-function inferDefaultFormat(
-  files: DocumentInput[],
-  currentFormat: ConversionFormat
-): ConversionFormat {
-  if (files.length === 0) {
-    return currentFormat;
-  }
-  const first = files[0];
-  const ext = getFileExtension(first.name);
-  if (ext === 'pdf' || first.mimeType === 'application/pdf') {
-    const pdfTargets: ConversionFormat[] = [
-      'pdf-to-docx',
-      'pdf-to-xlsx',
-      'pdf-to-png',
-      'pdf-to-jpg',
-      'pdf-to-webp',
-    ];
-    return pdfTargets.includes(currentFormat) ? currentFormat : 'pdf-to-docx';
-  }
-  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext) || first.mimeType.startsWith('image/')) {
-    return 'images-to-pdf';
-  }
-  return 'text-to-pdf';
+  return config.acceptedMimePrefixes.some((mime) => file.type === mime);
 }
 
 export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
+  format,
   motionPaused,
-  initialFormat = 'pdf-to-docx',
-  initialOcrMode = 'auto',
-  presetNonce = 0,
   onBackHome,
 }) => {
+  const toolConfig = CONVERT_TOOL_CONFIG[format];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [inputs, setInputs] = useState<DocumentInput[]>([]);
-  const [format, setFormat] = useState<ConversionFormat>(initialFormat);
   const [dpi, setDpi] = useState<DpiOption>(150);
   const [imageQuality, setImageQuality] = useState<ImageQualityOption>(0.82);
   const [imgPageSize, setImgPageSize] = useState<PageSizeOption>('a4');
@@ -128,15 +222,10 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   const [textPageSize, setTextPageSize] = useState<'a4' | 'letter'>('a4');
   const [textMargin, setTextMargin] = useState<PageMarginOption>('small');
   const [textFontSize, setTextFontSize] = useState<TextFontSizeOption>(11);
-  const [ocrMode, setOcrMode] = useState<OcrMode>(initialOcrMode);
+  const [ocrMode, setOcrMode] = useState<OcrMode>('auto');
   const [ocrLanguage, setOcrLanguage] = useState<OcrLanguage>('ind+eng');
   const [docxLayoutMode, setDocxLayoutMode] = useState<DocxLayoutMode>('structured');
   const [isDragOver, setIsDragOver] = useState(false);
-
-  useEffect(() => {
-    setFormat(initialFormat);
-    setOcrMode(initialOcrMode);
-  }, [initialFormat, initialOcrMode, presetNonce]);
 
   const [phase, setPhase] = useState<
     'empty' | 'loading' | 'ready' | 'converting' | 'complete' | 'error'
@@ -161,15 +250,16 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   }, []);
 
   const handleLoadFiles = async (fileList: FileList | File[]) => {
-    const arr = Array.from(fileList);
-    if (arr.length === 0) {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) {
       return;
     }
 
-    const unsupported = arr.filter((f) => !isSupportedFile(f));
+    const arr = toolConfig.allowMultiple ? incoming : [incoming[0]];
+    const unsupported = arr.filter((f) => !isFileSupportedForTool(f, toolConfig));
     if (unsupported.length > 0) {
       setErrorMessage(
-        `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. Gunakan PDF, DOCX, PNG, JPG, WebP, TXT, MD, atau RTF.`
+        `Format berkas tidak didukung: ${unsupported.map((f) => f.name).join(', ')}. ${toolConfig.unsupportedHint}`
       );
       setPhase('error');
       return;
@@ -182,7 +272,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     try {
       const loaded = await Promise.all(arr.map((f) => readFileToDocumentInput(f)));
       setInputs(loaded);
-      setFormat((prev) => inferDefaultFormat(loaded, prev));
       setPhase('ready');
     } catch (err) {
       setErrorMessage(
@@ -193,6 +282,9 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   };
 
   const handleCreateSamplePdf = async () => {
+    if (!toolConfig.supportsSamplePdf) {
+      return;
+    }
     setPhase('loading');
     setErrorMessage('');
     clearOutput();
@@ -200,7 +292,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     try {
       const sampleDoc = await container.createSamplePdfUseCase.execute('laporan');
       setInputs([sampleDoc]);
-      setFormat((prev) => inferDefaultFormat([sampleDoc], prev));
       setPhase('ready');
     } catch (err) {
       setErrorMessage(
@@ -312,9 +403,6 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
     return 'stack';
   }, [phase, progress.stage, format]);
 
-  const activeFormatMeta =
-    FORMAT_OPTIONS.find((opt) => opt.id === format) ?? FORMAT_OPTIONS[0];
-
   const isPdfImageTarget =
     format === 'pdf-to-png' || format === 'pdf-to-jpg' || format === 'pdf-to-webp';
   const showDocxLayoutControl = format === 'pdf-to-docx';
@@ -350,35 +438,38 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   return (
     <section
       id="panel-convert"
-      role="tabpanel"
-      aria-labelledby="tab-convert"
+      aria-label={toolConfig.heading}
       className="workspace-panel"
     >
-      <div className="workspace-header">
-        <div>
-          <h1 className="workspace-title">Konversi &amp; Pindai OCR</h1>
-          <p className="workspace-desc">
-            Konversi berkas PDF, Word, gambar, dan teks secara lokal dengan dukungan
-            pengenalan karakter OCR Bahasa Indonesia dan Inggris.
-          </p>
-        </div>
+      <div className="tool-page-header">
         {onBackHome && (
           <button
             type="button"
-            className="btn-ghost"
+            className="btn-ghost tool-page-back"
             onClick={onBackHome}
           >
             &larr; Semua Alat
           </button>
         )}
+        <div className="tool-page-title-row">
+          <div
+            className={`tool-icon-frame tool-icon-frame--${toolConfig.tintKey} tool-page-icon-frame`}
+          >
+            <ToolIcon id={format} />
+          </div>
+          <div>
+            <h1 className="workspace-title">{toolConfig.heading}</h1>
+            <p className="workspace-desc">{toolConfig.subtitle}</p>
+          </div>
+        </div>
       </div>
 
       <input
         ref={fileInputRef}
         type="file"
         className="file-input-hidden"
-        multiple
-        accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,.rtf"
+        multiple={toolConfig.allowMultiple}
+        accept={toolConfig.accept}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) {
             void handleLoadFiles(e.target.files);
@@ -391,7 +482,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
         <div className="workflow-focused-stage">
           <GeneralLoader
             variant="focused"
-            title={`Memproses ${activeFormatMeta.title}`}
+            title={`Memproses ${toolConfig.title}`}
             subtitle={progress.message}
             percent={progress.percent}
             steps={loaderSteps}
@@ -491,19 +582,19 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
           <div className="workflow-upload-head">
             <div className="workflow-upload-pill">
               <ToolIcon id={format} className="workflow-upload-icon" />
-              <span>{activeFormatMeta.title}</span>
-              <span className="workflow-upload-ext">{activeFormatMeta.ext}</span>
+              <span>{toolConfig.title}</span>
+              <span className="workflow-upload-ext">{toolConfig.ext}</span>
             </div>
           </div>
 
           <Stage3D
             mode={stageMode}
-            formatTag={activeFormatMeta.tag}
+            formatTag={toolConfig.tag}
             title="Belum ada berkas dimuat"
             metaLeft="Siap"
             metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
             captionLeft="Tarik berkas ke panggung atau pilih dari perangkat"
-            captionRight={activeFormatMeta.ext.toUpperCase()}
+            captionRight={toolConfig.ext.toUpperCase()}
             motionPaused={motionPaused}
             isDragOver={isDragOver}
             onDragOver={(e) => {
@@ -544,10 +635,8 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               }}
             >
               <div className="dropzone-info">
-                <span className="dropzone-title">Pilih Dokumen Sumber</span>
-                <span className="dropzone-hint">
-                  Mendukung PDF, DOCX, PNG, JPG, WebP, TXT, MD, dan RTF. Diproses 100% lokal.
-                </span>
+                <span className="dropzone-title">{toolConfig.dropTitle}</span>
+                <span className="dropzone-hint">{toolConfig.dropHint}</span>
               </div>
               <div className="dropzone-actions">
                 <button
@@ -557,13 +646,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
                 >
                   Pilih Berkas
                 </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleCreateSamplePdf()}
-                >
-                  Buat PDF Contoh Nyata
-                </button>
+                {toolConfig.supportsSamplePdf && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void handleCreateSamplePdf()}
+                  >
+                    Buat PDF Contoh Nyata
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -580,499 +671,470 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
               <p className="control-help">{errorMessage}</p>
             </div>
           )}
-
-          <div className="workflow-format-strip" role="group" aria-label="Pilih format tujuan">
-            {FORMAT_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className="chip-btn"
-                aria-pressed={format === opt.id}
-                onClick={() => setFormat(opt.id)}
-              >
-                {opt.title}
-              </button>
-            ))}
-          </div>
         </div>
       )}
 
       {!isUploadStage && phase !== 'converting' && phase !== 'complete' && (
-      <div className="convert-grid">
-        <div className="surface-pane stage-pane">
-          <Stage3D
-            mode={stageMode}
-            formatTag={activeFormatMeta.tag}
-            title={
-              inputs.length === 1
-                ? inputs[0].name
-                : `${inputs.length} berkas siap diproses`
-            }
-            metaLeft={formatBytes(totalInputBytes)}
-            metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
-            captionLeft="Tarik berkas lain untuk mengganti masukan"
-            captionRight={activeFormatMeta.ext.toUpperCase()}
-            motionPaused={motionPaused}
-            isDragOver={isDragOver}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragOver(true);
-            }}
-            onDragLeave={() => setIsDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragOver(false);
-              if (e.dataTransfer.files.length > 0) {
-                void handleLoadFiles(e.dataTransfer.files);
-              }
-            }}
-          />
-
-          <div className="active-file-bar">
-            <div className="active-file-meta">
-              <span className="active-file-name">
-                {inputs.length === 1
+        <div className="convert-grid">
+          <div className="surface-pane stage-pane">
+            <Stage3D
+              mode={stageMode}
+              formatTag={toolConfig.tag}
+              title={
+                inputs.length === 1
                   ? inputs[0].name
-                  : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
-              </span>
-              <span className="active-file-specs">
-                {inputs.length} berkas | {formatBytes(totalInputBytes)}
-              </span>
-            </div>
-            <div className="dropzone-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Ganti Berkas
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={handleReset}
-              >
-                Bersihkan
-              </button>
-            </div>
-          </div>
+                  : `${inputs.length} berkas siap diproses`
+              }
+              metaLeft={formatBytes(totalInputBytes)}
+              metaRight={showDpiControl ? `${dpi} DPI` : 'A4'}
+              captionLeft="Tarik berkas lain untuk mengganti masukan"
+              captionRight={toolConfig.ext.toUpperCase()}
+              motionPaused={motionPaused}
+              isDragOver={isDragOver}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
+              }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOver(false);
+                if (e.dataTransfer.files.length > 0) {
+                  void handleLoadFiles(e.dataTransfer.files);
+                }
+              }}
+            />
 
-          {phase === 'error' && (
-            <div
-              className="state-panel state-panel--error"
-              role="alert"
-              aria-live="assertive"
-            >
-              <div className="state-heading-row">
-                <h3 className="state-title">Konversi Gagal</h3>
+            <div className="active-file-bar">
+              <div className="active-file-meta">
+                <span className="active-file-name">
+                  {inputs.length === 1
+                    ? inputs[0].name
+                    : `${inputs[0].name} (+${inputs.length - 1} lainnya)`}
+                </span>
+                <span className="active-file-specs">
+                  {inputs.length} berkas | {formatBytes(totalInputBytes)}
+                </span>
               </div>
-              <p className="control-help">{errorMessage}</p>
-              <div className="state-actions">
+              <div className="dropzone-actions">
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setPhase('ready')}
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  Coba Lagi
+                  Ganti Berkas
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleReset}
+                >
+                  Bersihkan
                 </button>
               </div>
             </div>
-          )}
-        </div>
 
-        <aside className="surface-pane controls-pane" aria-label="Pengaturan konversi">
-          <div className="control-group">
-            <span className="control-label">Format Keluaran</span>
-            <div className="format-grid">
-              {FORMAT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="format-option"
-                  aria-pressed={format === opt.id}
-                  onClick={() => {
-                    setFormat(opt.id);
-                    if (phase === 'error') {
-                      setErrorMessage('');
-                      setPhase(inputs.length > 0 ? 'ready' : 'empty');
-                    }
-                  }}
-                >
-                  <span className="format-option-title">{opt.title}</span>
-                  <span className="format-option-ext">{opt.ext}</span>
-                </button>
-              ))}
-            </div>
+            {phase === 'error' && (
+              <div
+                className="state-panel state-panel--error"
+                role="alert"
+                aria-live="assertive"
+              >
+                <div className="state-heading-row">
+                  <h3 className="state-title">Konversi Gagal</h3>
+                </div>
+                <p className="control-help">{errorMessage}</p>
+                <div className="state-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setPhase('ready')}
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {showDocxLayoutControl && (
-            <>
-              <hr className="control-divider" />
-              <div className="control-group">
-                <span className="control-label">Mode Tata Letak Word</span>
-                <div className="segmented" role="group" aria-label="Mode tata letak Word">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={docxLayoutMode === 'structured'}
-                      onClick={() => setDocxLayoutMode('structured')}
-                  >
-                    Tata Letak &amp; Tabel
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={docxLayoutMode === 'exact-visual'}
-                      onClick={() => {
-                      setDocxLayoutMode('exact-visual');
-                      if (dpi === 72) {
-                        setDpi(150);
-                      }
-                    }}
-                  >
-                    Identik Visual
-                  </button>
-                </div>
-                <p className="control-help">
-                  {docxLayoutMode === 'structured'
-                    ? 'Merekonstruksi tabel, kolom angka, judul, dan paragraf agar dapat disunting penuh di Word.'
-                    : 'Menyematkan render halaman beresolusi tinggi agar tampilan Word identik dengan PDF asli.'}
-                </p>
+          <aside className="surface-pane controls-pane" aria-label="Pengaturan konversi">
+            <div className="control-group">
+              <span className="control-label">Alat Aktif</span>
+              <div className="workflow-upload-pill">
+                <ToolIcon id={format} className="workflow-upload-icon" />
+                <span>{toolConfig.title}</span>
+                <span className="workflow-upload-ext">{toolConfig.ext}</span>
               </div>
-            </>
-          )}
+            </div>
 
-          {showDpiControl && (
-            <>
-              <hr className="control-divider" />
-              <div className="control-group">
-                <span className="control-label">Resolusi Render (DPI)</span>
-                <div className="segmented" role="group" aria-label="Pilihan DPI">
-                  {!isDocxVisualReplica && (
-                    <button
-                      type="button"
-                      className="segmented-btn"
-                      aria-pressed={dpi === 72}
-                          onClick={() => setDpi(72)}
-                    >
-                      72 DPI Web
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={dpi === 150}
-                      onClick={() => setDpi(150)}
-                  >
-                    150 DPI Layar
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={dpi === 300}
-                      onClick={() => setDpi(300)}
-                  >
-                    300 DPI Cetak
-                  </button>
-                </div>
-                <p className="control-help">
-                  Resolusi lebih tinggi menghasilkan teks pindaian dan gambar halaman
-                  yang lebih tajam.
-                </p>
-              </div>
-            </>
-          )}
-
-          {showQualityControl && (
-            <>
-              <hr className="control-divider" />
-              <div className="control-group">
-                <span className="control-label">Kualitas Kompresi Gambar</span>
-                <div className="segmented" role="group" aria-label="Kualitas gambar">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imageQuality === 0.6}
-                      onClick={() => setImageQuality(0.6)}
-                  >
-                    Standar 60%
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imageQuality === 0.82}
-                      onClick={() => setImageQuality(0.82)}
-                  >
-                    Tinggi 82%
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imageQuality === 0.95}
-                      onClick={() => setImageQuality(0.95)}
-                  >
-                    Maksimal 95%
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          {showImagePdfOptions && (
-            <>
-              <hr className="control-divider" />
-              <div className="control-group">
-                <span className="control-label">Ukuran Halaman</span>
-                <div className="segmented" role="group" aria-label="Ukuran halaman PDF">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgPageSize === 'a4'}
-                      onClick={() => setImgPageSize('a4')}
-                  >
-                    A4
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgPageSize === 'letter'}
-                      onClick={() => setImgPageSize('letter')}
-                  >
-                    US Letter
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgPageSize === 'fit'}
-                      onClick={() => setImgPageSize('fit')}
-                  >
-                    Sesuai Gambar
-                  </button>
-                </div>
-              </div>
-
-              {imgPageSize !== 'fit' && (
+            {showDocxLayoutControl && (
+              <>
+                <hr className="control-divider" />
                 <div className="control-group">
-                  <span className="control-label">Orientasi Kertas</span>
-                  <div className="segmented" role="group" aria-label="Orientasi kertas">
+                  <span className="control-label">Mode Tata Letak Word</span>
+                  <div className="segmented" role="group" aria-label="Mode tata letak Word">
                     <button
                       type="button"
                       className="segmented-btn"
-                      aria-pressed={imgOrientation === 'portrait'}
-                          onClick={() => setImgOrientation('portrait')}
+                      aria-pressed={docxLayoutMode === 'structured'}
+                      onClick={() => setDocxLayoutMode('structured')}
                     >
-                      Potret
+                      Tata Letak &amp; Tabel
                     </button>
                     <button
                       type="button"
                       className="segmented-btn"
-                      aria-pressed={imgOrientation === 'landscape'}
-                          onClick={() => setImgOrientation('landscape')}
+                      aria-pressed={docxLayoutMode === 'exact-visual'}
+                      onClick={() => {
+                        setDocxLayoutMode('exact-visual');
+                        if (dpi === 72) {
+                          setDpi(150);
+                        }
+                      }}
                     >
-                      Lanskap
+                      Identik Visual
+                    </button>
+                  </div>
+                  <p className="control-help">
+                    {docxLayoutMode === 'structured'
+                      ? 'Merekonstruksi tabel, kolom angka, judul, dan paragraf agar dapat disunting penuh di Word.'
+                      : 'Menyematkan render halaman beresolusi tinggi agar tampilan Word identik dengan PDF asli.'}
+                  </p>
+                </div>
+              </>
+            )}
+
+            {showDpiControl && (
+              <>
+                <hr className="control-divider" />
+                <div className="control-group">
+                  <span className="control-label">Resolusi Render (DPI)</span>
+                  <div className="segmented" role="group" aria-label="Pilihan DPI">
+                    {!isDocxVisualReplica && (
+                      <button
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={dpi === 72}
+                        onClick={() => setDpi(72)}
+                      >
+                        72 DPI Web
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={dpi === 150}
+                      onClick={() => setDpi(150)}
+                    >
+                      150 DPI Layar
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={dpi === 300}
+                      onClick={() => setDpi(300)}
+                    >
+                      300 DPI Cetak
+                    </button>
+                  </div>
+                  <p className="control-help">
+                    Resolusi lebih tinggi menghasilkan teks pindaian dan gambar halaman
+                    yang lebih tajam.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {showQualityControl && (
+              <>
+                <hr className="control-divider" />
+                <div className="control-group">
+                  <span className="control-label">Kualitas Kompresi Gambar</span>
+                  <div className="segmented" role="group" aria-label="Kualitas gambar">
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imageQuality === 0.6}
+                      onClick={() => setImageQuality(0.6)}
+                    >
+                      Standar 60%
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imageQuality === 0.82}
+                      onClick={() => setImageQuality(0.82)}
+                    >
+                      Tinggi 82%
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imageQuality === 0.95}
+                      onClick={() => setImageQuality(0.95)}
+                    >
+                      Maksimal 95%
                     </button>
                   </div>
                 </div>
-              )}
+              </>
+            )}
 
-              <div className="control-group">
-                <span className="control-label">Margin Halaman</span>
-                <div className="segmented" role="group" aria-label="Margin halaman gambar">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgMargin === 'none'}
-                      onClick={() => setImgMargin('none')}
-                  >
-                    Tanpa
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgMargin === 'small'}
-                      onClick={() => setImgMargin('small')}
-                  >
-                    Kecil
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={imgMargin === 'large'}
-                      onClick={() => setImgMargin('large')}
-                  >
-                    Besar
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-
-          {showTextPdfOptions && (
-            <>
-              <hr className="control-divider" />
-              <div className="control-group">
-                <span className="control-label">Ukuran Kertas</span>
-                <div className="segmented" role="group" aria-label="Ukuran kertas teks">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={textPageSize === 'a4'}
-                      onClick={() => setTextPageSize('a4')}
-                  >
-                    A4
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={textPageSize === 'letter'}
-                      onClick={() => setTextPageSize('letter')}
-                  >
-                    US Letter
-                  </button>
-                </div>
-              </div>
-
-              <div className="control-group">
-                <span className="control-label">Margin Dokumen</span>
-                <div className="segmented" role="group" aria-label="Margin dokumen teks">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={textMargin === 'none'}
-                      onClick={() => setTextMargin('none')}
-                  >
-                    Tanpa
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={textMargin === 'small'}
-                      onClick={() => setTextMargin('small')}
-                  >
-                    Kecil
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={textMargin === 'large'}
-                      onClick={() => setTextMargin('large')}
-                  >
-                    Besar
-                  </button>
-                </div>
-              </div>
-
-              <div className="control-group">
-                <span className="control-label">Ukuran Huruf Isi</span>
-                <div className="segmented" role="group" aria-label="Ukuran huruf isi">
-                  {([10, 11, 12, 14] as TextFontSizeOption[]).map((sz) => (
+            {showImagePdfOptions && (
+              <>
+                <hr className="control-divider" />
+                <div className="control-group">
+                  <span className="control-label">Ukuran Halaman</span>
+                  <div className="segmented" role="group" aria-label="Ukuran halaman PDF">
                     <button
-                      key={sz}
                       type="button"
                       className="segmented-btn"
-                      aria-pressed={textFontSize === sz}
-                          onClick={() => setTextFontSize(sz)}
+                      aria-pressed={imgPageSize === 'a4'}
+                      onClick={() => setImgPageSize('a4')}
                     >
-                      {sz} pt
+                      A4
                     </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-
-          {showOcrControl && (
-            <>
-              <hr className="control-divider" />
-              <div
-                className={`ocr-section${ocrMode !== 'off' ? ' is-highlighted' : ''}`}
-              >
-                <div className="ocr-header">
-                  <span className="control-label">Pengenalan Teks OCR</span>
-                  <span className="ocr-badge">Tesseract Lokal</span>
-                </div>
-
-                <div className="segmented" role="group" aria-label="Mode OCR">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={ocrMode === 'off'}
-                      onClick={() => setOcrMode('off')}
-                  >
-                    Mati
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={ocrMode === 'auto'}
-                      onClick={() => setOcrMode('auto')}
-                  >
-                    Otomatis
-                  </button>
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={ocrMode === 'force'}
-                      onClick={() => setOcrMode('force')}
-                  >
-                    Paksa OCR
-                  </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imgPageSize === 'letter'}
+                      onClick={() => setImgPageSize('letter')}
+                    >
+                      US Letter
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imgPageSize === 'fit'}
+                      onClick={() => setImgPageSize('fit')}
+                    >
+                      Sesuai Gambar
+                    </button>
+                  </div>
                 </div>
 
-                {ocrMode !== 'off' && (
+                {imgPageSize !== 'fit' && (
                   <div className="control-group">
-                    <span className="control-label">Bahasa OCR</span>
-                    <div className="segmented" role="group" aria-label="Bahasa OCR">
+                    <span className="control-label">Orientasi Kertas</span>
+                    <div className="segmented" role="group" aria-label="Orientasi kertas">
                       <button
                         type="button"
                         className="segmented-btn"
-                        aria-pressed={ocrLanguage === 'ind+eng'}
-                              onClick={() => setOcrLanguage('ind+eng')}
+                        aria-pressed={imgOrientation === 'portrait'}
+                        onClick={() => setImgOrientation('portrait')}
                       >
-                        ID + EN
+                        Potret
                       </button>
                       <button
                         type="button"
                         className="segmented-btn"
-                        aria-pressed={ocrLanguage === 'ind'}
-                              onClick={() => setOcrLanguage('ind')}
+                        aria-pressed={imgOrientation === 'landscape'}
+                        onClick={() => setImgOrientation('landscape')}
                       >
-                        ID
-                      </button>
-                      <button
-                        type="button"
-                        className="segmented-btn"
-                        aria-pressed={ocrLanguage === 'eng'}
-                              onClick={() => setOcrLanguage('eng')}
-                      >
-                        EN
+                        Lanskap
                       </button>
                     </div>
                   </div>
                 )}
 
-                <p className="control-help">
-                  Mode Otomatis menjalankan OCR hanya pada halaman PDF tanpa lapisan
-                  teks tertanam (hasil pindai).
-                </p>
-              </div>
-            </>
-          )}
+                <div className="control-group">
+                  <span className="control-label">Margin Halaman</span>
+                  <div className="segmented" role="group" aria-label="Margin halaman gambar">
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imgMargin === 'none'}
+                      onClick={() => setImgMargin('none')}
+                    >
+                      Tanpa
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imgMargin === 'small'}
+                      onClick={() => setImgMargin('small')}
+                    >
+                      Kecil
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={imgMargin === 'large'}
+                      onClick={() => setImgMargin('large')}
+                    >
+                      Besar
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
 
-          <hr className="control-divider" />
+            {showTextPdfOptions && (
+              <>
+                <hr className="control-divider" />
+                <div className="control-group">
+                  <span className="control-label">Ukuran Kertas</span>
+                  <div className="segmented" role="group" aria-label="Ukuran kertas teks">
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={textPageSize === 'a4'}
+                      onClick={() => setTextPageSize('a4')}
+                    >
+                      A4
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={textPageSize === 'letter'}
+                      onClick={() => setTextPageSize('letter')}
+                    >
+                      US Letter
+                    </button>
+                  </div>
+                </div>
 
-          <div className="controls-cta-pin">
-            <button
-              type="button"
-              className="btn-primary controls-cta-full"
-              disabled={inputs.length === 0}
-              onClick={() => void handleStartConversion()}
-            >
-              Mulai Konversi
-            </button>
-          </div>
-        </aside>
-      </div>
+                <div className="control-group">
+                  <span className="control-label">Margin Dokumen</span>
+                  <div className="segmented" role="group" aria-label="Margin dokumen teks">
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={textMargin === 'none'}
+                      onClick={() => setTextMargin('none')}
+                    >
+                      Tanpa
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={textMargin === 'small'}
+                      onClick={() => setTextMargin('small')}
+                    >
+                      Kecil
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={textMargin === 'large'}
+                      onClick={() => setTextMargin('large')}
+                    >
+                      Besar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="control-group">
+                  <span className="control-label">Ukuran Huruf Isi</span>
+                  <div className="segmented" role="group" aria-label="Ukuran huruf isi">
+                    {([10, 11, 12, 14] as TextFontSizeOption[]).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        className="segmented-btn"
+                        aria-pressed={textFontSize === sz}
+                        onClick={() => setTextFontSize(sz)}
+                      >
+                        {sz} pt
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {showOcrControl && (
+              <>
+                <hr className="control-divider" />
+                <div
+                  className={`ocr-section${ocrMode !== 'off' ? ' is-highlighted' : ''}`}
+                >
+                  <div className="ocr-header">
+                    <span className="control-label">Pengenalan Teks OCR</span>
+                    <span className="ocr-badge">Tesseract Lokal</span>
+                  </div>
+
+                  <div className="segmented" role="group" aria-label="Mode OCR">
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={ocrMode === 'off'}
+                      onClick={() => setOcrMode('off')}
+                    >
+                      Mati
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={ocrMode === 'auto'}
+                      onClick={() => setOcrMode('auto')}
+                    >
+                      Otomatis
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={ocrMode === 'force'}
+                      onClick={() => setOcrMode('force')}
+                    >
+                      Paksa OCR
+                    </button>
+                  </div>
+
+                  {ocrMode !== 'off' && (
+                    <div className="control-group">
+                      <span className="control-label">Bahasa OCR</span>
+                      <div className="segmented" role="group" aria-label="Bahasa OCR">
+                        <button
+                          type="button"
+                          className="segmented-btn"
+                          aria-pressed={ocrLanguage === 'ind+eng'}
+                          onClick={() => setOcrLanguage('ind+eng')}
+                        >
+                          ID + EN
+                        </button>
+                        <button
+                          type="button"
+                          className="segmented-btn"
+                          aria-pressed={ocrLanguage === 'ind'}
+                          onClick={() => setOcrLanguage('ind')}
+                        >
+                          ID
+                        </button>
+                        <button
+                          type="button"
+                          className="segmented-btn"
+                          aria-pressed={ocrLanguage === 'eng'}
+                          onClick={() => setOcrLanguage('eng')}
+                        >
+                          EN
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="control-help">
+                    Mode Otomatis menjalankan OCR hanya pada halaman PDF tanpa lapisan
+                    teks tertanam (hasil pindai).
+                  </p>
+                </div>
+              </>
+            )}
+
+            <hr className="control-divider" />
+
+            <div className="controls-cta-pin">
+              <button
+                type="button"
+                className="btn-primary controls-cta-full"
+                disabled={inputs.length === 0}
+                onClick={() => void handleStartConversion()}
+              >
+                Mulai Konversi
+              </button>
+            </div>
+          </aside>
+        </div>
       )}
     </section>
   );

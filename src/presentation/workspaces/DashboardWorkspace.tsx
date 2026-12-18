@@ -1,24 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ConversionFormat, OcrMode } from '@/domain/entities/Document';
 import { ToolIcon, type ToolIconId } from '../components/ToolIcons';
-import type { WorkspaceId } from '../components/TopBar';
-
-export interface DashboardLaunchTarget {
-  workspace: WorkspaceId;
-  format?: ConversionFormat;
-  ocrMode?: OcrMode;
-  mergeMode?: 'merge' | 'split';
-}
+import type { RoutePath } from '../routing/routes';
 
 interface DashboardWorkspaceProps {
   motionPaused: boolean;
-  onLaunchTool: (target: DashboardLaunchTarget) => void;
+  onNavigate: (path: RoutePath) => void;
 }
 
 type ToolCategory = 'all' | 'from-pdf' | 'to-pdf' | 'edit-organize';
 
 interface ToolCardItem {
   id: ToolIconId;
+  path: RoutePath;
   tintKey:
     | 'word'
     | 'excel'
@@ -34,109 +27,108 @@ interface ToolCardItem {
   title: string;
   description: string;
   keywords: string[];
-  target: DashboardLaunchTarget;
 }
 
 const TOOL_CATALOG: ToolCardItem[] = [
   {
     id: 'pdf-to-docx',
+    path: '/pdf-to-word',
     tintKey: 'word',
     category: 'from-pdf',
     title: 'PDF ke Word',
     description:
       'Ubah PDF dan dokumen hasil pindai OCR menjadi berkas Word (.docx) yang siap disunting.',
     keywords: ['pdf', 'word', 'docx', 'ocr', 'pindai', 'teks'],
-    target: { workspace: 'convert', format: 'pdf-to-docx', ocrMode: 'auto' },
   },
   {
     id: 'pdf-to-xlsx',
+    path: '/pdf-to-excel',
     tintKey: 'excel',
     category: 'from-pdf',
     title: 'PDF ke Excel',
     description:
       'Ekstrak tabel dan kolom angka dari PDF atau pindai OCR ke lembar kerja Excel (.xlsx).',
     keywords: ['pdf', 'excel', 'xlsx', 'spreadsheet', 'tabel', 'ocr', 'faktur'],
-    target: { workspace: 'convert', format: 'pdf-to-xlsx', ocrMode: 'auto' },
   },
   {
     id: 'pdf-to-png',
+    path: '/pdf-to-png',
     tintKey: 'png',
     category: 'from-pdf',
     title: 'PDF ke PNG',
     description:
       'Render setiap halaman PDF menjadi gambar PNG tajam pada 72, 150, atau 300 DPI.',
     keywords: ['pdf', 'png', 'gambar', 'dpi', 'render'],
-    target: { workspace: 'convert', format: 'pdf-to-png' },
   },
   {
     id: 'pdf-to-jpg',
+    path: '/pdf-to-jpg',
     tintKey: 'jpg',
     category: 'from-pdf',
     title: 'PDF ke JPG',
     description:
       'Ekspor halaman PDF menjadi berkas JPG dengan pengaturan resolusi DPI dan kompresi.',
     keywords: ['pdf', 'jpg', 'jpeg', 'gambar', 'kompresi'],
-    target: { workspace: 'convert', format: 'pdf-to-jpg' },
   },
   {
     id: 'pdf-to-webp',
+    path: '/pdf-to-webp',
     tintKey: 'webp',
     category: 'from-pdf',
     title: 'PDF ke WebP',
     description:
       'Konversi halaman PDF ke gambar WebP ringan untuk distribusi web dengan kualitas terukur.',
     keywords: ['pdf', 'webp', 'gambar', 'web', 'ringan'],
-    target: { workspace: 'convert', format: 'pdf-to-webp' },
   },
   {
     id: 'images-to-pdf',
+    path: '/images-to-pdf',
     tintKey: 'pdf',
     category: 'to-pdf',
     title: 'Gambar ke PDF',
     description:
       'Susun foto PNG, JPG, atau WebP ke satu PDF dengan ukuran kertas, orientasi, dan margin.',
     keywords: ['gambar', 'foto', 'png', 'jpg', 'webp', 'pdf', 'kertas', 'margin'],
-    target: { workspace: 'convert', format: 'images-to-pdf' },
   },
   {
     id: 'text-to-pdf',
+    path: '/text-to-pdf',
     tintKey: 'text',
     category: 'to-pdf',
     title: 'Word / Teks ke PDF',
     description:
       'Tata ulang dokumen .docx, .rtf, .txt, atau .md menjadi berkas PDF A4 atau US Letter.',
     keywords: ['word', 'docx', 'rtf', 'txt', 'markdown', 'md', 'teks', 'pdf'],
-    target: { workspace: 'convert', format: 'text-to-pdf' },
   },
   {
     id: 'editor',
+    path: '/editor-pdf',
     tintKey: 'editor',
     category: 'edit-organize',
     title: 'Editor PDF',
     description:
       'Putar, susun ulang, hapus halaman, lalu tambahkan catatan teks, sorotan, dan tanda tangan.',
     keywords: ['editor', 'anotasi', 'teks', 'sorot', 'tanda tangan', 'putar', 'halaman'],
-    target: { workspace: 'editor' },
   },
   {
     id: 'merge',
+    path: '/gabung-pdf',
     tintKey: 'merge',
     category: 'edit-organize',
     title: 'Gabung PDF',
     description:
       'Atur urutan beberapa berkas PDF dan satukan menjadi satu dokumen bundel utuh.',
     keywords: ['gabung', 'merge', 'satukan', 'bundel', 'pdf'],
-    target: { workspace: 'merge', mergeMode: 'merge' },
   },
   {
     id: 'split',
+    path: '/pisah-pdf',
     tintKey: 'split',
     category: 'edit-organize',
     title: 'Pisah PDF',
     description:
       'Ekstrak rentang halaman tertentu seperti 1-2, 3 menjadi berkas PDF terpisah atau ZIP.',
     keywords: ['pisah', 'split', 'potong', 'rentang', 'halaman', 'zip'],
-    target: { workspace: 'merge', mergeMode: 'split' },
   },
 ];
 
@@ -150,15 +142,15 @@ const CATEGORY_PILLS: Array<{ id: ToolCategory; label: string }> = [
 interface ToolMenuCardProps {
   tool: ToolCardItem;
   motionPaused: boolean;
-  onSelect: (target: DashboardLaunchTarget) => void;
+  onNavigate: (path: RoutePath) => void;
 }
 
 const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
   tool,
   motionPaused,
-  onSelect,
+  onNavigate,
 }) => {
-  const cardRef = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLAnchorElement>(null);
   const rafIdRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -181,7 +173,7 @@ const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
     }
   }, [motionPaused]);
 
-  const handlePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerMove = (event: React.PointerEvent<HTMLAnchorElement>) => {
     if (motionPaused) {
       return;
     }
@@ -223,27 +215,41 @@ const ToolMenuCard: React.FC<ToolMenuCardProps> = ({
     }
   };
 
+  const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    onNavigate(tool.path);
+  };
+
   return (
-    <button
+    <a
       ref={cardRef}
-      type="button"
+      href={tool.path}
       className="tool-menu-card"
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      onClick={() => onSelect(tool.target)}
+      onClick={handleClick}
     >
       <div className={`tool-icon-frame tool-icon-frame--${tool.tintKey}`}>
         <ToolIcon id={tool.id} />
       </div>
       <span className="tool-menu-title">{tool.title}</span>
       <span className="tool-menu-desc">{tool.description}</span>
-    </button>
+    </a>
   );
 };
 
 export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   motionPaused,
-  onLaunchTool,
+  onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<ToolCategory>('all');
@@ -270,8 +276,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   return (
     <section
       id="panel-dashboard"
-      role="tabpanel"
-      aria-labelledby="tab-dashboard"
+      aria-label="Beranda LokiDocument"
       className="workspace-panel dashboard-hub"
     >
       <header className="dashboard-centered-hero">
@@ -363,7 +368,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               key={tool.id}
               tool={tool}
               motionPaused={motionPaused}
-              onSelect={onLaunchTool}
+              onNavigate={onNavigate}
             />
           ))}
         </div>
