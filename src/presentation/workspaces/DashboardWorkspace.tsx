@@ -58,6 +58,18 @@ const TOOL_CATALOG: ToolCardItem[] = [
     target: { workspace: 'editor' },
   },
   {
+    id: 'pdf-to-xlsx',
+    category: 'convert',
+    categoryLabel: 'Konversi',
+    badge: 'PDF -> XLSX',
+    title: 'PDF ke Excel (.xlsx)',
+    description:
+      'Deteksi tabel, kolom angka, dan baris total dari PDF atau hasil pindai OCR ke lembar kerja Excel (.xlsx).',
+    keywords: ['pdf', 'excel', 'xlsx', 'spreadsheet', 'tabel', 'ocr', 'faktur'],
+    stageMode: 'stack',
+    target: { workspace: 'convert', format: 'pdf-to-xlsx', ocrMode: 'auto' },
+  },
+  {
     id: 'pdf-to-png',
     category: 'convert',
     categoryLabel: 'Konversi',
@@ -213,7 +225,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               id="dashboard-tool-search"
               type="search"
               className="dashboard-search-input"
-              placeholder="Cari alat, misalnya OCR, JPG, WebP, gabung, atau editor..."
+              placeholder="Cari alat, misalnya OCR, Excel, JPG, WebP, gabung, atau editor..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -255,7 +267,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             metaLeft="100% Lokal"
             metaRight={stageTool.categoryLabel}
             captionLeft="Arahkan kursor ke kartu alat untuk melihat pratinjau alur"
-            captionRight="9 Alat Aktif"
+            captionRight="10 Alat Aktif"
             motionPaused={motionPaused}
           />
           <div className="dashboard-quick-actions">

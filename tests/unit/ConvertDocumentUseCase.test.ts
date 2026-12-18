@@ -75,6 +75,31 @@ function createRealPdfEngineWithRenderStub(
     extractTextPerPage: extractedPagesOverride
       ? vi.fn(async () => extractedPagesOverride)
       : (b) => real.extractTextPerPage(b),
+    extractPositionedTextPerPage: extractedPagesOverride
+      ? vi.fn(async () =>
+          extractedPagesOverride.map((text) => {
+            const trimmed = text.trim();
+            return {
+              pageWidth: 595,
+              pageHeight: 842,
+              items: trimmed
+                ? [
+                    {
+                      text: trimmed,
+                      x: 40,
+                      y: 60,
+                      width: Math.min(500, trimmed.length * 6),
+                      height: 12,
+                      fontSize: 11,
+                      isBold: false,
+                      isItalic: false,
+                    },
+                  ]
+                : [],
+            };
+          })
+        )
+      : (b) => real.extractPositionedTextPerPage(b),
     renderPageToImage: vi.fn(async (_b, _idx, format, _dpi) =>
       format === 'jpg' ? VALID_JPG_BYTES : VALID_PNG_BYTES
     ),

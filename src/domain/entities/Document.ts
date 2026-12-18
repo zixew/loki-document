@@ -1,10 +1,66 @@
 export type ConversionFormat =
   | 'pdf-to-docx'
+  | 'pdf-to-xlsx'
   | 'pdf-to-png'
   | 'pdf-to-jpg'
   | 'pdf-to-webp'
   | 'images-to-pdf'
   | 'text-to-pdf';
+
+export type DocxLayoutMode = 'structured' | 'exact-visual';
+
+export interface PositionedTextItem {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fontSize: number;
+  isBold: boolean;
+  isItalic: boolean;
+}
+
+export interface PageLayoutData {
+  pageWidth: number;
+  pageHeight: number;
+  items: PositionedTextItem[];
+  fallbackImageBytes?: Uint8Array;
+  fallbackImageWidth?: number;
+  fallbackImageHeight?: number;
+}
+
+export interface TableRowData {
+  cells: string[];
+  isHeader: boolean;
+  isTotal: boolean;
+}
+
+export type StructuredBlock =
+  | { kind: 'heading'; level: 1 | 2 | 3; text: string }
+  | {
+      kind: 'paragraph';
+      text: string;
+      isBold?: boolean;
+      isItalic?: boolean;
+      align?: 'left' | 'center' | 'right';
+    }
+  | {
+      kind: 'table';
+      rows: TableRowData[];
+      columnWidthsPct: number[];
+      columnAligns: ('left' | 'center' | 'right')[];
+    }
+  | {
+      kind: 'page-image';
+      imageBytes: Uint8Array;
+      widthPx: number;
+      heightPx: number;
+    };
+
+export interface StructuredPage {
+  pageNumber: number;
+  blocks: StructuredBlock[];
+}
 
 export type ImageExportFormat = 'png' | 'jpg' | 'webp';
 
@@ -70,6 +126,7 @@ export interface ConversionRequest {
   dpi: DpiOption;
   ocrMode: OcrMode;
   ocrLanguage: OcrLanguage;
+  docxLayoutMode?: DocxLayoutMode;
   imageQuality?: ImageQualityOption;
   imageToPdfOptions?: ImageToPdfOptions;
   textToPdfOptions?: TextToPdfOptions;

@@ -1,9 +1,13 @@
 import type {
   ConversionRequest,
   ConversionResult,
+  DocumentInput,
   ImageExportFormat,
   OutputArtifact,
+  PageLayoutData,
+  PositionedTextItem,
   ProgressEvent,
+  StructuredPage,
 } from '@/domain/entities/Document';
 import {
   CancelledError,
@@ -16,8 +20,10 @@ import type {
   IDocxEngine,
   IOcrEngine,
   IPdfEngine,
+  IXlsxEngine,
 } from '@/domain/ports/Engines';
 import { getExtension, stripExtension } from '../services/FileNameHelper';
+import { analyzePageLayout } from '../services/LayoutAnalyzer';
 
 const IMAGE_MIME_MAP: Record<ImageExportFormat, string> = {
   png: 'image/png',
@@ -114,22 +120,70 @@ export function stripRtfControlWords(rtf: string): string {
     .trim();
 }
 
+function readPngDimensions(
+  bytes: Uint8Array
+): { width: number; height: number } | null {
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = view.getUint32(16, false);
+    const height = view.getUint32(20, false);
+    if (width > 0 && height > 0) {
+      return { width, height };
+    }
+  }
+  return null;
+}
+
+function plainTextToPageLayout(text: string): PageLayoutData {
+  const lines = text
+    .replace(/\r\n/g, '\n')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
+  const items: PositionedTextItem[] = lines.map((line, idx) => ({
+    text: line,
+    x: 40,
+    y: 48 + idx * 18,
+    width: Math.min(515, Math.max(40, line.length * 6)),
+    height: 12,
+    fontSize: 11,
+    isBold: false,
+    isItalic: false,
+  }));
+
+  return {
+    pageWidth: 595,
+    pageHeight: 842,
+    items,
+  };
+}
+
 export class ConvertDocumentUseCase {
   private readonly pdfEngine: IPdfEngine;
   private readonly ocrEngine: IOcrEngine;
   private readonly docxEngine: IDocxEngine;
   private readonly archiveEngine: IArchiveEngine;
+  private readonly xlsxEngine?: IXlsxEngine;
 
   constructor(
     pdfEngine: IPdfEngine,
     ocrEngine: IOcrEngine,
     docxEngine: IDocxEngine,
-    archiveEngine: IArchiveEngine
+    archiveEngine: IArchiveEngine,
+    xlsxEngine?: IXlsxEngine
   ) {
     this.pdfEngine = pdfEngine;
     this.ocrEngine = ocrEngine;
     this.docxEngine = docxEngine;
     this.archiveEngine = archiveEngine;
+    this.xlsxEngine = xlsxEngine;
   }
 
   public async execute(
@@ -147,6 +201,8 @@ export class ConvertDocumentUseCase {
       switch (request.format) {
         case 'pdf-to-docx':
           return await this.convertPdfToDocx(request, onProgress, signal);
+        case 'pdf-to-xlsx':
+          return await this.convertPdfToXlsx(request, onProgress, signal);
         case 'pdf-to-png':
           return await this.convertPdfToImages(request, 'png', onProgress, signal);
         case 'pdf-to-jpg':
@@ -170,6 +226,142 @@ export class ConvertDocumentUseCase {
     }
   }
 
+  private async extractStructuredPagesFromPdf(
+    file: DocumentInput,
+    request: ConversionRequest,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<{ structuredPages: StructuredPage[]; usedOcrPages: number[] }> {
+    onProgress?.({
+      stage: 'reading',
+      percent: 10,
+      message: `Membaca tata letak dan teks halaman ${file.name}...`,
+    });
+
+    const positionedPages = await this.pdfEngine.extractPositionedTextPerPage(file.bytes);
+    assertNotAborted(signal);
+
+    const totalPages = positionedPages.length;
+    if (totalPages === 0) {
+      throw new InvalidFileError('Berkas PDF tidak memiliki halaman yang dapat dibaca.');
+    }
+
+    const structuredPages: StructuredPage[] = [];
+    const usedOcrPages: number[] = [];
+
+    for (let i = 0; i < totalPages; i += 1) {
+      assertNotAborted(signal);
+      const pageData = positionedPages[i] ?? {
+        pageWidth: 595,
+        pageHeight: 842,
+        items: [],
+      };
+      const rawTextLength = pageData.items
+        .map((it) => it.text.trim())
+        .join(' ')
+        .trim().length;
+
+      const shouldRunOcr =
+        request.ocrMode === 'force' ||
+        (request.ocrMode === 'auto' && rawTextLength < 20);
+
+      let resolvedPageData: PageLayoutData = pageData;
+
+      if (shouldRunOcr) {
+        usedOcrPages.push(i + 1);
+        const pageBasePercent = 20 + Math.round((i / totalPages) * 55);
+        onProgress?.({
+          stage: 'ocr',
+          percent: pageBasePercent,
+          message: `Memindai OCR halaman ${i + 1} dari ${totalPages} (${request.ocrLanguage})...`,
+        });
+
+        const ocrDpi = Math.max(220, request.dpi);
+        const pageImage = await this.pdfEngine.renderPageToImage(
+          file.bytes,
+          i,
+          'png',
+          ocrDpi
+        );
+        assertNotAborted(signal);
+
+        const ocrProgressCb = (ocrRatio: number) => {
+          const innerPercent =
+            20 + Math.round(((i + ocrRatio) / totalPages) * 55);
+          onProgress?.({
+            stage: 'ocr',
+            percent: Math.min(75, innerPercent),
+            message: `OCR halaman ${i + 1}/${totalPages}: ${Math.round(ocrRatio * 100)}%`,
+          });
+        };
+
+        let ocrLayout: PageLayoutData;
+        if (this.ocrEngine.recognizeWithLayout) {
+          ocrLayout = await this.ocrEngine.recognizeWithLayout(
+            pageImage,
+            request.ocrLanguage,
+            ocrProgressCb,
+            signal
+          );
+        } else {
+          const ocrText = await this.ocrEngine.recognize(
+            pageImage,
+            request.ocrLanguage,
+            ocrProgressCb,
+            signal
+          );
+          ocrLayout = plainTextToPageLayout(ocrText);
+        }
+        assertNotAborted(signal);
+
+        if (ocrLayout.items.length > 0) {
+          resolvedPageData = ocrLayout;
+        } else if (pageData.items.length > 0) {
+          resolvedPageData = pageData;
+        } else {
+          const dims = readPngDimensions(pageImage);
+          resolvedPageData = {
+            ...pageData,
+            items: [],
+            fallbackImageBytes: pageImage,
+            fallbackImageWidth: dims?.width ?? Math.round((pageData.pageWidth || 595) * (ocrDpi / 72)),
+            fallbackImageHeight: dims?.height ?? Math.round((pageData.pageHeight || 842) * (ocrDpi / 72)),
+          };
+        }
+      } else {
+        const transformPercent = 20 + Math.round(((i + 1) / totalPages) * 55);
+        onProgress?.({
+          stage: 'transforming',
+          percent: transformPercent,
+          message: `Menganalisis struktur dan tabel halaman ${i + 1} dari ${totalPages}...`,
+        });
+
+        if (request.ocrMode === 'off' && rawTextLength < 5) {
+          const fallbackDpi = Math.max(200, request.dpi);
+          const pageImage = await this.pdfEngine.renderPageToImage(
+            file.bytes,
+            i,
+            'png',
+            fallbackDpi
+          );
+          assertNotAborted(signal);
+          const dims = readPngDimensions(pageImage);
+          resolvedPageData = {
+            ...pageData,
+            items: [],
+            fallbackImageBytes: pageImage,
+            fallbackImageWidth: dims?.width ?? Math.round((pageData.pageWidth || 595) * (fallbackDpi / 72)),
+            fallbackImageHeight: dims?.height ?? Math.round((pageData.pageHeight || 842) * (fallbackDpi / 72)),
+          };
+        }
+      }
+
+      structuredPages.push(analyzePageLayout(resolvedPageData, i + 1));
+    }
+
+    return { structuredPages, usedOcrPages };
+  }
+
   private async convertPdfToDocx(
     request: ConversionRequest,
     onProgress?: (event: ProgressEvent) => void,
@@ -185,82 +377,98 @@ export class ConvertDocumentUseCase {
       throw new InvalidFileError('Berkas PDF kosong dan tidak dapat dikonversi.');
     }
 
-    onProgress?.({
-      stage: 'reading',
-      percent: 10,
-      message: `Membaca struktur halaman ${file.name}...`,
-    });
+    const baseName = stripExtension(file.name);
+    const layoutMode = request.docxLayoutMode ?? 'structured';
 
-    const extractedPages = await this.pdfEngine.extractTextPerPage(file.bytes);
-    assertNotAborted(signal);
+    if (layoutMode === 'exact-visual') {
+      onProgress?.({
+        stage: 'reading',
+        percent: 12,
+        message: `Membaca jumlah halaman ${file.name} untuk replika visual...`,
+      });
 
-    const totalPages = extractedPages.length;
-    if (totalPages === 0) {
-      throw new InvalidFileError('Berkas PDF tidak memiliki halaman yang dapat dibaca.');
-    }
-
-    const finalPagesText: string[] = [];
-    const usedOcrPages: number[] = [];
-
-    for (let i = 0; i < totalPages; i += 1) {
+      const totalPages = await this.pdfEngine.getPageCount(file.bytes);
       assertNotAborted(signal);
-      const rawText = (extractedPages[i] ?? '').trim();
-      const shouldRunOcr =
-        request.ocrMode === 'force' ||
-        (request.ocrMode === 'auto' && rawText.length < 20);
 
-      if (shouldRunOcr) {
-        usedOcrPages.push(i + 1);
-        const pageBasePercent = 20 + Math.round((i / totalPages) * 55);
+      if (totalPages === 0) {
+        throw new InvalidFileError('Berkas PDF tidak memiliki halaman yang dapat dibaca.');
+      }
+
+      const renderDpi = Math.max(200, request.dpi);
+      const visualPages: StructuredPage[] = [];
+
+      for (let i = 0; i < totalPages; i += 1) {
+        assertNotAborted(signal);
+        const pct = 18 + Math.round(((i + 0.5) / totalPages) * 62);
         onProgress?.({
-          stage: 'ocr',
-          percent: pageBasePercent,
-          message: `Memindai OCR halaman ${i + 1} dari ${totalPages} (${request.ocrLanguage})...`,
+          stage: 'transforming',
+          percent: pct,
+          message: `Merender replika halaman ${i + 1} dari ${totalPages} pada ${renderDpi} DPI...`,
         });
 
         const pageImage = await this.pdfEngine.renderPageToImage(
           file.bytes,
           i,
           'png',
-          request.dpi
+          renderDpi
         );
         assertNotAborted(signal);
 
-        const ocrText = await this.ocrEngine.recognize(
-          pageImage,
-          request.ocrLanguage,
-          (ocrRatio) => {
-            const innerPercent =
-              20 + Math.round(((i + ocrRatio) / totalPages) * 55);
-            onProgress?.({
-              stage: 'ocr',
-              percent: Math.min(75, innerPercent),
-              message: `OCR halaman ${i + 1}/${totalPages}: ${Math.round(ocrRatio * 100)}%`,
-            });
-          },
-          signal
-        );
-        assertNotAborted(signal);
-        finalPagesText.push(ocrText.trim() || rawText);
-      } else {
-        const transformPercent = 20 + Math.round(((i + 1) / totalPages) * 55);
-        onProgress?.({
-          stage: 'transforming',
-          percent: transformPercent,
-          message: `Mengekstrak teks halaman ${i + 1} dari ${totalPages}...`,
+        const dims = readPngDimensions(pageImage);
+        visualPages.push({
+          pageNumber: i + 1,
+          blocks: [
+            {
+              kind: 'page-image',
+              imageBytes: pageImage,
+              widthPx: dims?.width ?? Math.round(595 * (renderDpi / 72)),
+              heightPx: dims?.height ?? Math.round(842 * (renderDpi / 72)),
+            },
+          ],
         });
-        finalPagesText.push(rawText);
       }
+
+      onProgress?.({
+        stage: 'transforming',
+        percent: 86,
+        message: 'Menyusun halaman replika visual ke dokumen Word (.docx)...',
+      });
+
+      const docxBytes = await this.docxEngine.generateStructuredDocx(baseName, visualPages);
+      assertNotAborted(signal);
+
+      onProgress?.({
+        stage: 'exporting',
+        percent: 100,
+        message: 'Berkas DOCX replika visual siap diunduh.',
+      });
+
+      const artifact: OutputArtifact = {
+        fileName: `${baseName}.docx`,
+        mimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        bytes: docxBytes,
+        sizeBytes: docxBytes.byteLength,
+        pageCount: totalPages,
+      };
+
+      return {
+        primaryArtifact: artifact,
+        individualArtifacts: [artifact],
+        usedOcrPages: [],
+      };
     }
+
+    const { structuredPages, usedOcrPages } =
+      await this.extractStructuredPagesFromPdf(file, request, onProgress, signal);
 
     onProgress?.({
       stage: 'transforming',
       percent: 82,
-      message: 'Menyusun paragraf dan halaman dokumen Word (.docx)...',
+      message: 'Menyusun tabel, judul, dan paragraf dokumen Word (.docx)...',
     });
 
-    const baseName = stripExtension(file.name);
-    const docxBytes = await this.docxEngine.generateDocx(baseName, finalPagesText);
+    const docxBytes = await this.docxEngine.generateStructuredDocx(baseName, structuredPages);
     assertNotAborted(signal);
 
     onProgress?.({
@@ -275,7 +483,61 @@ export class ConvertDocumentUseCase {
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       bytes: docxBytes,
       sizeBytes: docxBytes.byteLength,
-      pageCount: totalPages,
+      pageCount: structuredPages.length,
+    };
+
+    return {
+      primaryArtifact: artifact,
+      individualArtifacts: [artifact],
+      usedOcrPages,
+    };
+  }
+
+  private async convertPdfToXlsx(
+    request: ConversionRequest,
+    onProgress?: (event: ProgressEvent) => void,
+    signal?: AbortSignal
+  ): Promise<ConversionResult> {
+    if (!this.xlsxEngine) {
+      throw new ConversionFailedError('Mesin ekspor Excel (.xlsx) tidak tersedia.');
+    }
+
+    const file = request.inputs[0];
+    if (getExtension(file.name) !== 'pdf' && file.mimeType !== 'application/pdf') {
+      throw new InvalidFileError(
+        'Format PDF ke Excel (.xlsx) memerlukan berkas sumber berformat PDF.'
+      );
+    }
+    if (file.bytes.byteLength === 0) {
+      throw new InvalidFileError('Berkas PDF kosong dan tidak dapat dikonversi.');
+    }
+
+    const { structuredPages, usedOcrPages } =
+      await this.extractStructuredPagesFromPdf(file, request, onProgress, signal);
+
+    onProgress?.({
+      stage: 'transforming',
+      percent: 84,
+      message: 'Menyusun lembar kerja dan tabel Excel (.xlsx)...',
+    });
+
+    const baseName = stripExtension(file.name);
+    const xlsxBytes = await this.xlsxEngine.generateXlsx(baseName, structuredPages);
+    assertNotAborted(signal);
+
+    onProgress?.({
+      stage: 'exporting',
+      percent: 100,
+      message: 'Berkas Excel (.xlsx) siap diunduh.',
+    });
+
+    const artifact: OutputArtifact = {
+      fileName: `${baseName}.xlsx`,
+      mimeType:
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      bytes: xlsxBytes,
+      sizeBytes: xlsxBytes.byteLength,
+      pageCount: structuredPages.length,
     };
 
     return {

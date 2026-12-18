@@ -4,6 +4,7 @@ import type {
   ConversionResult,
   ConversionStage,
   DocumentInput,
+  DocxLayoutMode,
   DpiOption,
   ImageQualityOption,
   OcrLanguage,
@@ -39,6 +40,7 @@ const FORMAT_OPTIONS: Array<{
   tag: string;
 }> = [
   { id: 'pdf-to-docx', title: 'PDF ke Word', ext: '.docx', tag: 'PDF -> DOCX' },
+  { id: 'pdf-to-xlsx', title: 'PDF ke Excel', ext: '.xlsx', tag: 'PDF -> XLSX' },
   { id: 'pdf-to-png', title: 'PDF ke PNG', ext: '.png / .zip', tag: 'PDF -> PNG' },
   { id: 'pdf-to-jpg', title: 'PDF ke JPG', ext: '.jpg / .zip', tag: 'PDF -> JPG' },
   { id: 'pdf-to-webp', title: 'PDF ke WebP', ext: '.webp / .zip', tag: 'PDF -> WEBP' },
@@ -91,6 +93,7 @@ function inferDefaultFormat(
   if (ext === 'pdf' || first.mimeType === 'application/pdf') {
     const pdfTargets: ConversionFormat[] = [
       'pdf-to-docx',
+      'pdf-to-xlsx',
       'pdf-to-png',
       'pdf-to-jpg',
       'pdf-to-webp',
@@ -124,6 +127,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
   const [textFontSize, setTextFontSize] = useState<TextFontSizeOption>(11);
   const [ocrMode, setOcrMode] = useState<OcrMode>(initialOcrMode);
   const [ocrLanguage, setOcrLanguage] = useState<OcrLanguage>('ind+eng');
+  const [docxLayoutMode, setDocxLayoutMode] = useState<DocxLayoutMode>('structured');
   const [isDragOver, setIsDragOver] = useState(false);
 
   useEffect(() => {
@@ -229,6 +233,7 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
           dpi,
           ocrMode,
           ocrLanguage,
+          docxLayoutMode,
           imageQuality,
           imageToPdfOptions: {
             pageSize: imgPageSize,
@@ -309,9 +314,15 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
 
   const isPdfImageTarget =
     format === 'pdf-to-png' || format === 'pdf-to-jpg' || format === 'pdf-to-webp';
+  const showDocxLayoutControl = format === 'pdf-to-docx';
+  const isDocxVisualReplica =
+    format === 'pdf-to-docx' && docxLayoutMode === 'exact-visual';
   const showQualityControl = format === 'pdf-to-jpg' || format === 'pdf-to-webp';
-  const showDpiControl = isPdfImageTarget || (format === 'pdf-to-docx' && ocrMode !== 'off');
-  const showOcrControl = format === 'pdf-to-docx';
+  const showOcrControl =
+    (format === 'pdf-to-docx' && docxLayoutMode === 'structured') ||
+    format === 'pdf-to-xlsx';
+  const showDpiControl =
+    isPdfImageTarget || isDocxVisualReplica || (showOcrControl && ocrMode !== 'off');
   const showImagePdfOptions = format === 'images-to-pdf';
   const showTextPdfOptions = format === 'text-to-pdf';
 
@@ -625,21 +636,62 @@ export const ConvertWorkspace: React.FC<ConvertWorkspaceProps> = ({
             </div>
           </div>
 
+          {showDocxLayoutControl && (
+            <>
+              <hr className="control-divider" />
+              <div className="control-group">
+                <span className="control-label">Mode Tata Letak Word</span>
+                <div className="segmented" role="group" aria-label="Mode tata letak Word">
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={docxLayoutMode === 'structured'}
+                    disabled={phase === 'converting'}
+                    onClick={() => setDocxLayoutMode('structured')}
+                  >
+                    Tata Letak &amp; Tabel
+                  </button>
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={docxLayoutMode === 'exact-visual'}
+                    disabled={phase === 'converting'}
+                    onClick={() => {
+                      setDocxLayoutMode('exact-visual');
+                      if (dpi === 72) {
+                        setDpi(150);
+                      }
+                    }}
+                  >
+                    Identik Visual
+                  </button>
+                </div>
+                <p className="control-help">
+                  {docxLayoutMode === 'structured'
+                    ? 'Merekonstruksi tabel, kolom angka, judul, dan paragraf agar dapat disunting penuh di Word.'
+                    : 'Menyematkan render halaman beresolusi tinggi agar tampilan Word identik dengan PDF asli.'}
+                </p>
+              </div>
+            </>
+          )}
+
           {showDpiControl && (
             <>
               <hr className="control-divider" />
               <div className="control-group">
                 <span className="control-label">Resolusi Render (DPI)</span>
                 <div className="segmented" role="group" aria-label="Pilihan DPI">
-                  <button
-                    type="button"
-                    className="segmented-btn"
-                    aria-pressed={dpi === 72}
-                    disabled={phase === 'converting'}
-                    onClick={() => setDpi(72)}
-                  >
-                    72 DPI Web
-                  </button>
+                  {!isDocxVisualReplica && (
+                    <button
+                      type="button"
+                      className="segmented-btn"
+                      aria-pressed={dpi === 72}
+                      disabled={phase === 'converting'}
+                      onClick={() => setDpi(72)}
+                    >
+                      72 DPI Web
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="segmented-btn"

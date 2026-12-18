@@ -196,6 +196,11 @@ describe('Regression & Edge Cases', () => {
       const stubPdfEngine: IPdfEngine = {
         getPageCount: vi.fn(async () => 3),
         extractTextPerPage: vi.fn(async () => ['', '', '']),
+        extractPositionedTextPerPage: vi.fn(async () => [
+          { pageWidth: 595, pageHeight: 842, items: [] },
+          { pageWidth: 595, pageHeight: 842, items: [] },
+          { pageWidth: 595, pageHeight: 842, items: [] },
+        ]),
         renderPageToImage: vi.fn(async () => new Uint8Array([1, 2, 3])),
         renderPageThumbnail: vi.fn(async () => ''),
         imagesToPdf: vi.fn(),

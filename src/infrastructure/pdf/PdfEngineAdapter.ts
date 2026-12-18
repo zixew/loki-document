@@ -1,14 +1,15 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from 'pdf-lib';
 import type {
   AnnotationColor,
-  DpiOption,
   HighlightColor,
   ImageExportFormat,
   ImageInputItem,
   ImageToPdfOptions,
+  PageLayoutData,
   PageMarginOption,
   PdfAnnotation,
   PdfPageItem,
+  PositionedTextItem,
   SplitRange,
   TextToPdfOptions,
 } from '@/domain/entities/Document';
@@ -219,11 +220,78 @@ export class PdfEngineAdapter implements IPdfEngine {
     }
   }
 
+  public async extractPositionedTextPerPage(
+    bytes: Uint8Array
+  ): Promise<PageLayoutData[]> {
+    const pdfjs = ensurePdfJsWorker();
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdfDoc = await loadingTask.promise;
+
+    try {
+      const pages: PageLayoutData[] = [];
+      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+        const page = await pdfDoc.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1 });
+        const textContent = await page.getTextContent();
+        const styles = (textContent.styles ?? {}) as Record<
+          string,
+          { fontFamily?: string }
+        >;
+        const items: PositionedTextItem[] = [];
+
+        for (const rawItem of textContent.items) {
+          if (!('str' in rawItem)) {
+            continue;
+          }
+          const item = rawItem as {
+            str: string;
+            transform?: number[];
+            width?: number;
+            height?: number;
+            fontName?: string;
+          };
+          if (!item.str || !item.str.trim()) {
+            continue;
+          }
+          const tr = item.transform ?? [11, 0, 0, 11, 0, viewport.height];
+          const fontSize = Math.hypot(tr[0], tr[1]) || item.height || 11;
+          const x = tr[4];
+          const y = viewport.height - tr[5];
+          const width = item.width && item.width > 0 ? item.width : fontSize * 0.5 * item.str.length;
+          const height = item.height && item.height > 0 ? item.height : fontSize;
+          const fontName = item.fontName ?? '';
+          const fontFamily = styles[fontName]?.fontFamily ?? '';
+          const styleHint = `${fontName} ${fontFamily}`.toLowerCase();
+
+          items.push({
+            text: item.str,
+            x,
+            y,
+            width,
+            height,
+            fontSize,
+            isBold: /bold|black|heavy|semibold|demi|700|800|900/.test(styleHint),
+            isItalic: /italic|oblique|slant/.test(styleHint),
+          });
+        }
+
+        pages.push({
+          pageWidth: viewport.width,
+          pageHeight: viewport.height,
+          items,
+        });
+      }
+      return pages;
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
+
   public async renderPageToImage(
     bytes: Uint8Array,
     pageIndex: number,
     format: ImageExportFormat,
-    dpi: DpiOption,
+    dpi: number,
     quality?: number
   ): Promise<Uint8Array> {
     const pdfjs = ensurePdfJsWorker();

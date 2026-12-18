@@ -11,11 +11,13 @@ import { DocxEngineAdapter } from '../docx/DocxEngineAdapter';
 import { TesseractOcrAdapter } from '../ocr/TesseractOcrAdapter';
 import { PdfEngineAdapter } from '../pdf/PdfEngineAdapter';
 import { HttpSupportGateway } from '../support/HttpSupportGateway';
+import { XlsxEngineAdapter } from '../xlsx/XlsxEngineAdapter';
 
 const pdfEngine = new PdfEngineAdapter();
 const ocrEngine = new TesseractOcrAdapter();
 const docxEngine = new DocxEngineAdapter();
 const archiveEngine = new JsZipAdapter();
+const xlsxEngine = new XlsxEngineAdapter();
 const pageRangeParser = new PageRangeParser();
 const supportGateway = new HttpSupportGateway();
 
@@ -25,7 +27,8 @@ export const container = {
     pdfEngine,
     ocrEngine,
     docxEngine,
-    archiveEngine
+    archiveEngine,
+    xlsxEngine
   ),
   editPdfUseCase: new EditPdfUseCase(pdfEngine),
   mergePdfUseCase: new MergePdfUseCase(pdfEngine),

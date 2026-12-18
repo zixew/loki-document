@@ -1,24 +1,26 @@
 import type {
   ArchiveEntry,
-  DpiOption,
   ImageExportFormat,
   ImageInputItem,
   ImageToPdfOptions,
   OcrLanguage,
+  PageLayoutData,
   PdfAnnotation,
   PdfPageItem,
   SplitRange,
+  StructuredPage,
   TextToPdfOptions,
 } from '../entities/Document';
 
 export interface IPdfEngine {
   getPageCount(bytes: Uint8Array): Promise<number>;
   extractTextPerPage(bytes: Uint8Array): Promise<string[]>;
+  extractPositionedTextPerPage(bytes: Uint8Array): Promise<PageLayoutData[]>;
   renderPageToImage(
     bytes: Uint8Array,
     pageIndex: number,
     format: ImageExportFormat,
-    dpi: DpiOption,
+    dpi: number,
     quality?: number
   ): Promise<Uint8Array>;
   renderPageThumbnail(
@@ -51,11 +53,22 @@ export interface IOcrEngine {
     onProgress?: (progress0to1: number) => void,
     signal?: AbortSignal
   ): Promise<string>;
+  recognizeWithLayout?(
+    imageBytes: Uint8Array,
+    language: OcrLanguage,
+    onProgress?: (progress0to1: number) => void,
+    signal?: AbortSignal
+  ): Promise<PageLayoutData>;
 }
 
 export interface IDocxEngine {
   generateDocx(title: string, pagesText: string[]): Promise<Uint8Array>;
+  generateStructuredDocx(title: string, pages: StructuredPage[]): Promise<Uint8Array>;
   extractTextFromDocx(bytes: Uint8Array): Promise<string>;
+}
+
+export interface IXlsxEngine {
+  generateXlsx(title: string, pages: StructuredPage[]): Promise<Uint8Array>;
 }
 
 export interface IArchiveEngine {
